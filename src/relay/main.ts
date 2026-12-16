@@ -5,7 +5,7 @@ import { Relay } from './relay.ts'
 import { webClient } from './web.ts'
 
 if (process.argv.includes('--help')) {
-  console.log(`Self-hosted remote — dsh-selfhost-relay
+  console.log(`clean-remote — clean-remote-relay
 RELAY_URL               Required HTTPS or loopback HTTP base URL, including any path prefix.
 RELAY_ACCESS_KEYS       Required comma-separated random keys (32+ printable ASCII characters each, no spaces).
 HOST, PORT              HTTP listener (default 127.0.0.1:8787). Terminate TLS at a reverse proxy.
@@ -19,7 +19,7 @@ try {
   config = relayConfig(process.env)
 } catch (error) {
   if (!(error instanceof ConfigurationError)) throw error
-  console.error(`dsh-selfhost-relay: ${error.message}`)
+  console.error(`clean-remote-relay: ${error.message}`)
   process.exit(2)
 }
 
@@ -39,13 +39,13 @@ server.on('upgrade', (request, socket, head) => {
   }
 })
 server.on('error', (error: NodeJS.ErrnoException) => {
-  console.error(`dsh-selfhost-relay: HTTP server failed (${error.code ?? 'unknown error'})`)
+  console.error(`clean-remote-relay: HTTP server failed (${error.code ?? 'unknown error'})`)
   relay.close()
   server.close()
   process.exitCode = 1
 })
 server.listen(config.port, config.host, () => {
-  console.log(`Self-hosted remote: ${config.relay.url} listening on ${JSON.stringify(server.address())}`)
+  console.log(`clean-remote: ${config.relay.url} listening on ${JSON.stringify(server.address())}`)
 })
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

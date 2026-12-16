@@ -57,7 +57,7 @@ function routeFor(address: string, secret: string | undefined): Route | undefine
 // Configuration writes must finish outside the request that caused them.
 const loadContext = AsyncLocalStorage.snapshot()
 
-export default class SelfhostDevices extends TypertRemoteService {
+export default class CleanRemoteDevices extends TypertRemoteService {
   static inject = ['webServer', 'connection', 'typertGateway', 'credentials']
   static Config = Config
   private readonly config: Schemastery.TypeT<typeof Config>
@@ -73,10 +73,10 @@ export default class SelfhostDevices extends TypertRemoteService {
   private access: RemoteAccess | undefined
 
   constructor(ctx: Context, config: Schemastery.TypeT<typeof Config>) {
-    super(ctx, 'selfhostDevices')
+    super(ctx, 'cleanRemoteDevices')
     this.config = config
     this.dsh = ctx
-    this.logger = ctx.logger('ff-remote-selfhost')
+    this.logger = ctx.logger('clean-remote')
     ctx.inject(['settings'], child => {
       child.effect(() => child.settings.configure({ auto: false }, ctx.fiber))
     })
@@ -204,7 +204,7 @@ export default class SelfhostDevices extends TypertRemoteService {
   private openStore(relay: string): Promise<HostStore> {
     if (this.store?.relay === relay) return this.store.open
     const id = createHash('sha256').update(relay).digest('hex')
-    const open = HostStore.open(dshHomePath('plugins', 'ff-remote-selfhost', id, 'state.json'))
+    const open = HostStore.open(dshHomePath('plugins', 'clean-remote', id, 'state.json'))
     this.store = { relay, open }
     void open.catch(() => { if (this.store?.open === open) this.store = undefined })
     return open

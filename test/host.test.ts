@@ -45,7 +45,7 @@ async function setup(t: TestContext) {
     },
     async load(enabled?: boolean, url = relay) {
       const fiber = await transaction.run(true, () => root.plugin(Devices, { enabled, relay: url, hostName: 'Test computer' }))
-      const service = root.get('selfhostDevices') as InstanceType<Plugin['default']>
+      const service = root.get('cleanRemoteDevices') as InstanceType<Plugin['default']>
       assert.ok(service)
       return { fiber, service }
     },
@@ -85,7 +85,7 @@ test('do not forward stale, unbound, malformed or short credentials; cleanly rot
   update(undefined)
   assert.equal((await service.status()).state, 'off')
   await fiber.dispose()
-  assert.deepEqual(await readdir(join(home, 'plugins')), ['ff-remote-selfhost'])
+  assert.deepEqual(await readdir(join(home, 'plugins')), ['clean-remote'])
 })
 
 test('a change of relay creates a new identity, returning restores only that relay’s identity', async t => {

@@ -1,5 +1,5 @@
 - insert:
-    - id: ff-remote-selfhost
-      name: '@ff-workcli/dsh-remote-selfhost'
+    - id: clean-remote
+      name: '@ff-workcli/clean-remote'
       config:
         enabled: false

@@ -1,5 +1,5 @@
 {
-  "name": "@ff-workcli/dsh-remote-selfhost",
+  "name": "@ff-workcli/clean-remote",
   "version": "0.1.0-beta.1",
   "private": true,
   "description": "Use your own relay to reach DeepSeek Harness from a paired browser. No hosted fallback.",
@@ -15,7 +15,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "dsh-selfhost-relay": "lib/relay.js"
+    "clean-remote-relay": "lib/relay.js"
   },
   "files": [
     "lib",

@@ -6,11 +6,11 @@
 
 ## 1. 准备中继
 
-用自己的 SSH 客户端上传已核对摘要的 `ff-workcli-dsh-remote-selfhost-0.1.0-beta.1.tgz`。下面的 Linux 示例由专用非管理员用户执行，要求 Node.js ≥ 24.22.1、OpenSSL、tar。每版用新目录，已有目录不要覆盖。不要用同一地址并行运行两套中继。
+用自己的 SSH 客户端上传已核对摘要的 `ff-workcli-clean-remote-0.1.0-beta.1.tgz`。下面的 Linux 示例由专用非管理员用户执行，要求 Node.js ≥ 24.22.1、OpenSSL、tar。每版用新目录，已有目录不要覆盖。不要用同一地址并行运行两套中继。
 
 ```sh
-sha256sum ff-workcli-dsh-remote-selfhost-0.1.0-beta.1.tgz
-mkdir selfhost-demo && tar -xzf ff-workcli-dsh-remote-selfhost-0.1.0-beta.1.tgz -C selfhost-demo
+sha256sum ff-workcli-clean-remote-0.1.0-beta.1.tgz
+mkdir selfhost-demo && tar -xzf ff-workcli-clean-remote-0.1.0-beta.1.tgz -C selfhost-demo
 node selfhost-demo/package/lib/relay.js --help
 ```
 
@@ -71,7 +71,7 @@ curl --fail --silent --show-error https://relay.example.org/remote/healthz
 ## 3. 在演示电脑上启用
 
 1. 先核验 DSH 为 `0.3.0-rc.2`。只在获准的演示环境使用插件管理器安装本地 `.tgz`，指定文件的绝对路径。先检查同名包、来源和启用状态；若提示版本不符、必须重启或同名包已存在，暂停核对，不加版本豁免、不卸载在用插件。
-2. 确认 `@ff-workcli/dsh-remote-selfhost` 已启用、条目 `ff-remote-selfhost` 已运行。安装会改变该环境的包清单；远程访问开关另行控制，默认关。浏览器按 DSH 提示刷新，在本机设置页保存基址、接入密钥及可选电脑名。只有本机管理入口可配置。
+2. 确认 `@ff-workcli/clean-remote` 已启用、条目 `clean-remote` 已运行。安装会改变该环境的包清单；远程访问开关另行控制，默认关。浏览器按 DSH 提示刷新，在“设置 → clean-remote”保存基址、接入密钥及可选电脑名。只有本机管理入口可配置。
 3. 测试通过再开启。等候“中继已连接”，点“添加设备”。使用手机系统浏览器，允许网站数据；不要用聊天软件的内置浏览器或无痕模式。核对电脑端与手机端全部六位数字及设备名再允许。
 4. 若用 iOS 主屏幕入口，先把网页添加到主屏幕，再从该入口粘贴新邀请。不同浏览器及主屏幕应用可能各自保存独立配对。手机需支持 WebCrypto、Service Worker、IndexedDB、`Promise.withResolvers` 和 `DecompressionStream`。
 

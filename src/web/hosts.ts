@@ -15,7 +15,7 @@ export interface PairedHost {
 
 const STORE = 'hosts'
 /** One database per relay, so that relays below different paths of one domain each list only their own computers. */
-const DATABASE = `dsh-selfhost-v1 ${new URL(document.baseURI).pathname}`
+const DATABASE = `clean-remote-v1 ${new URL(document.baseURI).pathname}`
 
 function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

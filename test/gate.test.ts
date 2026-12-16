@@ -46,7 +46,7 @@ test('only reviewed actions reach the gateway, over either transport', async () 
     'session/modelCatalog', 'session/initializeDefaultModel', 'models/initializeDefaultModel', 'commands/execute',
     'permissionPresets/set', 'workspace/archiveAllSessions', 'terminal/create', 'cuaAccess/set', 'settings/replace',
     'pluginManager/installBundle', 'actionCards/act', 'credentials/set', 'credentials/describe', 'remoteConnection/create',
-    'deviceHub/list', 'selfhostDevices/createInvite', 'selfhostDevices/decide', 'selfhostDevices/revoke',
+    'deviceHub/list', 'cleanRemoteDevices/createInvite', 'cleanRemoteDevices/decide', 'cleanRemoteDevices/revoke',
     'schedule/update', 'calendar/deleteEvent', 'desktopFiles/open', 'unreviewed/extension',
   ]) {
     assert.equal(allowsEndpoint(endpoint), false)
@@ -78,7 +78,7 @@ test('only a single, explicit preview acknowledgement can use settings mutation'
   const args = { ns: 'ui-settings-general', ops: [op] }
   assert.equal(allowsApiRequest('POST', '/api/settings/mutate'), false)
   assert.equal(allowsApiCall('POST', '/api/settings/mutate', args), true)
-  for (const bad of [null, { ...args, ns: 'ff-remote-selfhost' }, { ...args, ops: [op, op] },
+  for (const bad of [null, { ...args, ns: 'clean-remote' }, { ...args, ops: [op, op] },
     { ...args, ops: [{ ...op, path: ['theme'] }] }, { ...args, ops: [{ ...op, merge: true }] },
     { ...args, ops: [{ ...op, value: 'x'.repeat(40_000) }] }]) {
     await post('settings/mutate', bad)

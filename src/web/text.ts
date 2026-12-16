@@ -1,6 +1,6 @@
 const zh = {
-  lang: 'zh-CN', title: '自建远程访问', intro: '通过自己的中继连接电脑，无需平台账号。', licenses: '开源许可',
-  hosts: '已配对的电脑', first: '连接第一台电脑', noHosts: '在电脑的 DSH 中打开“设置 → 自建远程访问 → 添加设备”。用手机扫描二维码，或在下方粘贴链接。',
+  lang: 'zh-CN', title: 'clean-remote', intro: '通过自己的中继连接电脑，无需平台账号。', licenses: '开源许可',
+  hosts: '已配对的电脑', first: '连接第一台电脑', noHosts: '在电脑的 DSH 中打开“设置 → clean-remote → 添加设备”。用手机扫描二维码，或在下方粘贴链接。',
   confirmForget: '从此浏览器移除“{name}”？再次连接需要重新配对。要撤销授权，请在电脑上移除此设备。',
   wrongRelay: '链接与当前中继地址不符。请核对电脑上的地址后直接打开原链接。',
   cancel: '取消', cancelled: '已取消配对。', pairing: '正在建立加密连接…', copyFailed: '复制失败，请在电脑上重新复制链接。',
@@ -25,7 +25,7 @@ const zh = {
     timeout: '电脑未确认，配对已取消。',
     revoked: '此设备已在电脑上被移除，请重新配对。',
   },
-  hostOffline: '电脑不在线。请确认电脑已开机、DSH 正在运行且已开启自建远程访问。',
+  hostOffline: '电脑不在线。请确认电脑已开机、DSH 正在运行且已在 clean-remote 中允许远程访问。',
   connectFailed: '连接中断或超时。请检查网络，在电脑上重新生成配对链接。',
   connecting: '正在连接“{name}”…', waitingOffline: '“{name}”不在线，{seconds} 秒后重试', waitingLost: '连接已断开，{seconds} 秒后重连',
   retry: '立即重试', back: '返回', update: '有新版本可用。', reload: '重新加载',
@@ -33,8 +33,8 @@ const zh = {
 }
 
 const en: typeof zh = {
-  lang: 'en', title: 'Self-hosted remote', intro: 'Connect through your own relay. No platform account required.', licenses: 'Open-source licenses',
-  hosts: 'Paired computers', first: 'Connect your first computer', noHosts: 'In DSH on your computer, open Settings → Self-hosted remote → Add a device. Scan the QR code or paste the link below.',
+  lang: 'en', title: 'clean-remote', intro: 'Connect through your own relay. No platform account required.', licenses: 'Open-source licenses',
+  hosts: 'Paired computers', first: 'Connect your first computer', noHosts: 'In DSH on your computer, open Settings → clean-remote → Add a device. Scan the QR code or paste the link below.',
   confirmForget: 'Remove “{name}” from this browser? You will need to pair again. To revoke access, remove this device on the computer.',
   wrongRelay: 'This link is for a different relay. Check the address on your computer and open the original link directly.',
   cancel: 'Cancel', cancelled: 'Pairing cancelled.', pairing: 'Making an encrypted connection…', copyFailed: 'Could not copy. Copy the link again on the computer.',
@@ -59,7 +59,7 @@ const en: typeof zh = {
     timeout: 'The pairing was not confirmed on the computer and has been cancelled.',
     revoked: 'This device was removed on the computer. Pair it again.',
   },
-  hostOffline: 'The computer is offline. Check that it is on, DSH is running and Self-hosted remote is enabled.',
+  hostOffline: 'The computer is offline. Check that it is on, DSH is running and access is enabled in clean-remote.',
   connectFailed: 'Connection interrupted or timed out. Check your network and create a new pairing link on the computer.',
   connecting: 'Connecting to "{name}"…', waitingOffline: '"{name}" is offline. Retrying in {seconds} s', waitingLost: 'Disconnected. Reconnecting in {seconds} s',
   retry: 'Retry now', back: 'Back', update: 'A new version is available.', reload: 'Reload',

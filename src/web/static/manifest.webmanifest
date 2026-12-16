@@ -1,6 +1,6 @@
 {
-  "name": "自建远程访问 · Self-hosted remote",
-  "short_name": "自建远程访问",
+  "name": "clean-remote",
+  "short_name": "clean-remote",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

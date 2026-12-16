@@ -9,7 +9,7 @@ import { dictionaries, NS, type Key } from './locale.ts'
 import { styles } from './styles.ts'
 
 export const inject = ['slots', 'locale', 'remote', 'remote.credentials', 'configForms']
-const ENTRY = 'ff-remote-selfhost'
+const ENTRY = 'clean-remote'
 const KEY_PATTERN = /^[\x21-\x2b\x2d-\x7e]{32,}$/
 
 interface Settings { enabled: boolean; relay: string; hostName: string }
@@ -47,7 +47,7 @@ interface Surface {
   remote: {
     $host: { isLoopback: boolean }
     $mount(remote: object): Promise<() => Promise<void>>
-    selfhostDevices: Service
+    cleanRemoteDevices: Service
     credentials: Credentials
   }
   configForms: { get(entry: string): ConfigForm }
@@ -295,17 +295,17 @@ function SectionIcon({ owner: { size } }: { owner: { size: number } }) {
 
 export async function apply(ctx: Surface): Promise<(() => Promise<void>) | undefined> {
   if (document.documentElement.hasAttribute('data-eduwork-remote') || !ctx.remote.$host.isLoopback) return
-  const client = window as Window & { ff_workcli_selfhost_dispose?: () => Promise<void> }
-  if (client.ff_workcli_selfhost_dispose) await client.ff_workcli_selfhost_dispose()
+  const client = window as Window & { ff_workcli_clean_remote_dispose?: () => Promise<void> }
+  if (client.ff_workcli_clean_remote_dispose) await client.ff_workcli_clean_remote_dispose()
   const unloadLocale = ctx.effect(() => ctx.locale.register(NS, dictionaries), `${ENTRY}: locale`)
   const t = ctx.locale.bind(NS)
   const unmount = await ctx.remote.$mount({ package: TYPERT.package, descriptors: TYPERT.invocations }).catch(async error => {
     await unloadLocale()
     throw error
   })
-  const section = ctx.inject(['remote.selfhostDevices'], surface => {
+  const section = ctx.inject(['remote.cleanRemoteDevices'], surface => {
     const form = surface.configForms.get(ENTRY)
-    const { selfhostDevices: service, credentials } = surface.remote
+    const { cleanRemoteDevices: service, credentials } = surface.remote
     surface.slots.inject('settings.section', () => surface.slots.register({
       name: 'settings.section', id: ENTRY, order: 16, label: () => t('title'), locale: NS,
       inject: () => ({ form, service, credentials }),
@@ -315,12 +315,12 @@ export async function apply(ctx: Surface): Promise<(() => Promise<void>) | undef
     }, SectionIcon))
   })
   const dispose = async () => {
-    if (client.ff_workcli_selfhost_dispose !== dispose) return
-    delete client.ff_workcli_selfhost_dispose
+    if (client.ff_workcli_clean_remote_dispose !== dispose) return
+    delete client.ff_workcli_clean_remote_dispose
     try { await section.dispose() } finally {
       try { await unmount() } finally { await unloadLocale() }
     }
   }
-  client.ff_workcli_selfhost_dispose = dispose
+  client.ff_workcli_clean_remote_dispose = dispose
   return dispose
 }

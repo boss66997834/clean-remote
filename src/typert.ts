@@ -6,17 +6,17 @@
  */
 import { z } from 'zod'
 
-const pkg = '@ff-workcli/dsh-remote-selfhost'
+const pkg = '@ff-workcli/clean-remote'
 
 /** The DSH credential the page stores the access key in, kept out of the plugin's settings. */
-export const ACCESS_KEY_REF = 'FF_REMOTE_SELFHOST_KEY'
+export const ACCESS_KEY_REF = 'FF_CLEAN_REMOTE_KEY'
 
 const codec = (name: string, schema: z.ZodType) => Object.freeze({
   mode: 'strict', create() { return this.schema }, typeSymbol: `${pkg}#${name}`, schema,
 })
 const parameter = (name: string, schema: z.ZodType) => Object.freeze({ name, wire: name, source: 'json', codec: codec(name, schema) })
 const method = (name: string, parameters: readonly ReturnType<typeof parameter>[] = [], result = 'PanelStatus') => ({
-  id: `${pkg}#selfhostDevices/${name}`, service: 'selfhostDevices', namespace: 'selfhostDevices', method: name,
+  id: `${pkg}#cleanRemoteDevices/${name}`, service: 'cleanRemoteDevices', namespace: 'cleanRemoteDevices', method: name,
   invocation: { kind: 'direct' }, parameters, result: codec(result, z.unknown()),
   sourceLocation: { file: 'lib/index.js', line: 1, column: 1 },
 })

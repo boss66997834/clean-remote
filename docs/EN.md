@@ -1,4 +1,4 @@
-# Self-hosted remote for DeepSeek Harness
+# clean-remote for DeepSeek Harness
 
 This independent MIT derivative lets a paired browser reach your computer through **your own relay**. The computer connects out. No public relay, operator sign-in, third-party bootstrap, telemetry service or SSH credential is required by this extension. DSH, installed tools and model providers still use their own network settings.
 
@@ -6,7 +6,7 @@ This independent MIT derivative lets a paired browser reach your computer throug
 
 1. From the source root run `npm ci --ignore-scripts --no-audit --no-fund`, `npm run check`, then `npm pack --ignore-scripts` with Node.js 24.22.1 or newer. On the target Windows desktop, `npm run smoke:desktop` uses the installed DSH runtime, temporary state, loopback ports and synthetic data. No existing profile is installed into or restarted.
 2. Extract the local archive on a server you control. Start `node --env-file=relay.env package/lib/relay.js` with a protected environment file containing `RELAY_URL` (your public HTTPS base, including any subpath) and `RELAY_ACCESS_KEYS` (one or more comma-separated random keys, at least 32 printable non-space ASCII characters each). Generate 32 random bytes per key and hex-encode them. The HTTP listener defaults to `127.0.0.1:8787`. Forward HTTP and WebSocket upgrades unchanged through your TLS reverse proxy. Do not expose the DSH desktop port. See [deployment details](SELF-HOST.md).
-3. Install the verified local archive in a dedicated test environment only. In **Settings → Self-hosted remote**, save the URL and matching key, test registration and switch on access. Add a device, open the one-use link and compare all six digits before approving it on the computer. Invitations expire after ten minutes; approval expires after five. Revoke on the computer, not just in the browser.
+3. Install the verified local archive in a dedicated test environment only. In **Settings → clean-remote**, save the URL and matching key, test registration and switch on access. Add a device, open the one-use link and compare all six digits before approving it on the computer. Invitations expire after ten minutes; approval expires after five. Revoke on the computer, not just in the browser.
 4. If a task or decision loses its receipt, inspect the original session before trying again. Do not re-submit automatically. A new relay base requires a new key binding and pairing.
 
 Only pair your own devices. A paired device can read files, submit prompts and answer approvals as an owner. The relay serves the browser code and must also be trusted. Do not share its origin with other sites. See [security](../SECURITY.md), [provenance](../UPSTREAM.md), [MIT](../LICENSE) and [third-party notices](../THIRD_PARTY_NOTICES.md).

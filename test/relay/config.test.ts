@@ -61,7 +61,7 @@ test('the bundled CLI rejects weak keys, serves health checks and registers a Ho
   const env = { ...settings, PORT: '0' }
   const bad = spawnSync(process.execPath, [entry], { env: { ...env, RELAY_ACCESS_KEYS: 'weak-key' }, encoding: 'utf8', timeout: 5000 })
   assert.equal(bad.status, 2)
-  assert.match(bad.stderr, /dsh-selfhost-relay: RELAY_ACCESS_KEYS/)
+  assert.match(bad.stderr, /clean-remote-relay: RELAY_ACCESS_KEYS/)
   assert.doesNotMatch(bad.stderr, /weak-key/)
 
   const child = spawn(process.execPath, [entry], { env })
@@ -72,7 +72,7 @@ test('the bundled CLI rejects weak keys, serves health checks and registers a Ho
   })
   const [data] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(5000) })
   const startup = String(data)
-  assert.match(startup, /^Self-hosted remote:/)
+  assert.match(startup, /^clean-remote:/)
   assert.ok(!startup.includes(key))
   const { address, port } = JSON.parse(startup.slice(startup.indexOf('{')))
   assert.equal(address, '127.0.0.1')

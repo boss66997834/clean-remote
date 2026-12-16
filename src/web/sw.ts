@@ -36,7 +36,7 @@ worker.addEventListener('fetch', event => {
 
 async function answer(request: Request, hostId: string, url: string): Promise<Response> {
   const cacheable = request.method === 'GET' && (url.startsWith('/assets/') || (url.startsWith('/plugins/') && /[?&]rev=/.test(url)))
-  const cache = cacheable ? await caches.open(`dsh-selfhost-v1 ${base.pathname}${hostId}`).catch(() => undefined) : undefined
+  const cache = cacheable ? await caches.open(`clean-remote-v1 ${base.pathname}${hostId}`).catch(() => undefined) : undefined
   const cached = await cache?.match(request).catch(() => undefined)
   if (cached !== undefined) return cached
   const reply = await viaLoader(hostId, {

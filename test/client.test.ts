@@ -9,7 +9,7 @@ test('built settings module loads once, disposes old registrations, and stays ab
   type Plugin = typeof import('../src/client/index.tsx')
   let plugin: Plugin | undefined
   const win = { __ModuleLoader__: { load(entry: { id: string; factory(load: (key: string) => unknown): Plugin }) {
-    assert.equal(entry.id, '@ff-workcli/dsh-remote-selfhost')
+    assert.equal(entry.id, '@ff-workcli/clean-remote')
     plugin = entry.factory(key => {
       assert.ok(['react', 'react/jsx-runtime'].includes(key), `unexpected external: ${key}`)
       return npm(key)
@@ -36,10 +36,10 @@ test('built settings module loads once, disposes old registrations, and stays ab
         return async () => { mounts-- }
       },
     },
-    configForms: { get: (id: string) => { assert.equal(id, 'ff-remote-selfhost'); return {} } },
+    configForms: { get: (id: string) => { assert.equal(id, 'clean-remote'); return {} } },
     slots: {
       inject: (_: string, register: () => void) => register(),
-      register: (e: { name: string; id: string }) => { assert.equal(e.id, 'ff-remote-selfhost'); entries.add(e.name) },
+      register: (e: { name: string; id: string }) => { assert.equal(e.id, 'clean-remote'); entries.add(e.name) },
     },
     inject(_: string[], register: (c: unknown) => void) {
       register(context)

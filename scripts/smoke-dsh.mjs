@@ -16,13 +16,13 @@ if (!install) throw new Error('Set DSH_INSTALL_DIR to the installed @deepseek-ai
 const dsh = createRequire(resolve(install, 'package.json'))
 const runtime = dsh('./package.json')
 const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
-assert.equal(pkg.name, '@ff-workcli/dsh-remote-selfhost')
+assert.equal(pkg.name, '@ff-workcli/clean-remote')
 assert.equal(pkg.private, true)
 assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
 assert.equal(pkg.exports['.'], './lib/index.js')
 assert.equal(pkg.exports['./typert'], './lib/typert.js')
 const patch = await readFile(join(root, pkg.dsh.bundle.patch), 'utf8')
-assert.match(patch, /id: ff-remote-selfhost\n/)
+assert.match(patch, /id: clean-remote\n/)
 assert.ok(patch.includes(`name: '${pkg.name}'`))
 assert.match(patch, /enabled: false\s*$/)
 assert.equal(runtime.name, '@deepseek-ai/dsh')
@@ -87,7 +87,7 @@ try {
   const distIndex = join(dirname(dsh.resolve('@deepseek-ai/dsh-web-frontend/package.json')), 'dist', 'index.html')
   await mount('dsh-host-frontend-static', { distIndex })
   ctx.provide('credentials', { resolve: async ref => {
-    assert.equal(ref, 'FF_REMOTE_SELFHOST_KEY')
+    assert.equal(ref, 'FF_CLEAN_REMOTE_KEY')
     return { value: JSON.stringify({ relay: url, accessKey: key }) }
   } })
   // Real DSH settings controller with a deliberately offline model catalogue.
@@ -125,7 +125,7 @@ try {
   }, { home })
   ctx.typert.register(TYPERT)
   const fiber = await ctx.plugin(Plugin, { enabled: true, relay: url, hostName: 'Test host' })
-  const devices = ctx.get('selfhostDevices')
+  const devices = ctx.get('cleanRemoteDevices')
   assert.ok(devices)
   await until(async () => (await devices.status()).link?.state === 'online')
   const api = ctx.connection.createSharedFetchHandler('/api')
@@ -135,7 +135,7 @@ try {
       type: 'client-request', method, payload: { args }, rpcId: 'local-' + ++id,
     })) })
   const local = async (action, args) => {
-    const req = request('selfhostDevices/' + action, args)
+    const req = request('cleanRemoteDevices/' + action, args)
     const res = await api.fetch(new Request('http://localhost' + req.url, req), ctx.connection.browserPeer)
     const result = (await res.json()).result
     assert.equal(result.ok, true, action + ': ' + result.error?.code)
@@ -175,7 +175,7 @@ try {
   assert.equal(catalog.value.groups[0].models[0].id, 'demo')
   const wrongMethod = { ...request('credentials/set'), url: '/api/models/catalog' }
   assert.equal((await (await client.fetch(wrongMethod)).json()).result.error.code, 'gateway/bad-request')
-  for (const denied of ['models/initializeDefaultModel', 'credentials/describe', 'terminal/create', 'selfhostDevices/status', 'permissionPresets/set']) {
+  for (const denied of ['models/initializeDefaultModel', 'credentials/describe', 'terminal/create', 'cleanRemoteDevices/status', 'permissionPresets/set']) {
     assert.equal((await invoke(denied)).error.code, 'remote-access/forbidden')
   }
   console.log('PASS encrypted DSH resource load + real ModelController; mutations and device administration denied')
@@ -202,7 +202,7 @@ try {
   assert.equal((await revoked.promise).t, 'revoked')
   assert.deepEqual((await local('status')).devices, [])
   await fiber.dispose()
-  assert.equal(ctx.get('selfhostDevices'), undefined)
+  assert.equal(ctx.get('cleanRemoteDevices'), undefined)
   console.log('PASS active device revocation, service disposal')
 } finally {
   phone?.close()
