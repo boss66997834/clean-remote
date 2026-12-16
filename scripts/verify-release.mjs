@@ -94,7 +94,21 @@ for (const [path, entry] of Object.entries(lock.packages)) {
 assert.ok(!pkg.dependencies && !pkg.optionalDependencies && !pkg.publishConfig)
 assert.ok(!Object.keys(pkg.scripts).some(k => /^(?:pre|post)?(?:install|publish|pack|prepare)/.test(k)))
 assert.ok(read('CHANGELOG.md').includes(pkg.version) && read('README.md').includes(pkg.version))
-assert.ok(read('LICENSE').includes('Copyright (c) 2026 East China Normal University'))
+assert.equal(pkg.author, '天下粮仓')
+const mit = read('LICENSE')
+assert.ok(mit.includes('Copyright (c) 2026 East China Normal University'))
+assert.ok(mit.includes(`Copyright (c) 2026 ${pkg.author} (modifications and additions to clean-remote)`))
+assert.ok(mit.includes('Permission is hereby granted, free of charge') && mit.includes('THE SOFTWARE IS PROVIDED "AS IS"'))
+const readme = read('README.md')
+assert.ok(readme.includes(pkg.author))
+for (const heading of ['取用记录', 'MIT 许可', '第三方声明', '版本变更', '参与贡献']) {
+  const paragraph = readme.split(`\n## ${heading}\n`)[1]?.split('\n## ')[0]
+  assert.ok(paragraph && paragraph.trim().length > 60, `Missing local detail: ${heading}`)
+}
+for (const marker of ['a43a4d424c9d25668589dfe94a3871318ce299ff', 'Permission is hereby granted, free of charge',
+  'Christophe Diederichs', '0.1.0-beta.1', 'git diff --check']) {
+  assert.ok(read('lib/client.js').includes(marker), `Missing embedded document: ${marker}`)
+}
 assert.match(read('cordis.patch.yml'), /id: clean-remote\n\s+name: '@ff-workcli\/clean-remote'\n\s+config:\n\s+enabled: false\s*$/)
 checkHistory()
 

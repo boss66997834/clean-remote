@@ -10,7 +10,20 @@ import { fileURLToPath } from 'node:url'
 import { build, type BuildOptions } from 'esbuild'
 
 const root = new URL('../', import.meta.url)
-const manifest = JSON.parse(await readFile(new URL('package.json', root), 'utf8')) as { name: string }
+const manifest = JSON.parse(await readFile(new URL('package.json', root), 'utf8')) as { name: string; version: string; author: string }
+// Plugin Manager cannot navigate relative Markdown links. Embed the five
+// reviewed documents for the settings view without a filesystem or network API.
+const documents = { upstream: 'UPSTREAM.md', mit: 'LICENSE', notices: 'THIRD_PARTY_NOTICES.md', changes: 'CHANGELOG.md', contributing: 'CONTRIBUTING.md' }
+const about = Object.fromEntries(await Promise.all(Object.entries(documents).map(async ([key, path]) => {
+  const source = await readFile(new URL(path, root), 'utf8')
+  if (!source.trim()) throw new Error(`Empty project document: ${path}`)
+  const text = key === 'mit' ? source : source
+    .replace(/^# .+\n+/, '').replace(/^## /gm, '').replace(/\*\*|`/g, '')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, label: string, url: string) => url.startsWith('https://') ? `${label} (${url})` : label)
+    .replace(/^\| 证据 \| 标识 \|\n\| --- \| --- \|\n/m, '').replace(/^\| (.+?) \| (.+?) \|$/gm, '$1：$2')
+    .replace(/^- /gm, '• ').trim()
+  return [key, text]
+})))
 const LICENSES = new Set(['MIT', 'ISC', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause'])
 // For ISC packages that ship no license file; the notice must still travel with the code.
 const ISC = `Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is
@@ -33,6 +46,7 @@ const results = await Promise.all([
   // The settings page, in the module format DSH clients load plugin pages in.
   build({
     ...web, entryPoints: ['src/client/index.tsx'], outfile: 'lib/client.js', format: 'cjs', target: 'es2022', jsx: 'automatic',
+    define: { __CLEAN_REMOTE_INFO__: JSON.stringify({ version: manifest.version, author: manifest.author, about }) },
     external: ['react', 'react/*', 'react-dom', 'react-dom/*'],
     banner: { js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(manifest.name)}, factory: (require) => { var module = { exports: {} }; var exports = module.exports;` },
     footer: { js: 'return module.exports; } });' },

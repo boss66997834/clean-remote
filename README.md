@@ -1,10 +1,12 @@
 # clean-remote
 
-[English quick start](docs/EN.md) · [自建指南](docs/SELF-HOST.md) · [权限与风险](SECURITY.md)
+**clean-remote 衍生版作者与维护者：天下粮仓** · MIT · [English quick start](docs/EN.md)
 
 用手机浏览器继续电脑上的 DeepSeek Harness（DSH）会话。电脑主动连接你自建的中继，手机扫码配对。无需开放电脑的 DSH 端口、注册额外账号或另装手机应用。远程访问默认关闭，没有预设中继。
 
-**0.1.0-beta.2 · 本地演示版，未发布 · 目标为 Windows DSH 0.3.0-rc.2。** 真实手机跨网、插件安装与升级、新旧版本混用仍需用户在演示环境确认。请使用独立测试环境和不含个人资料的工作区。
+**0.1.0-beta.3 · 本地测试版 · Windows DSH 0.3.0-rc.2。** 真实手机跨网、新旧版本混用仍需演示确认。请使用独立测试环境和不含个人资料的工作区。
+
+在 DSH 中打开 **设置 → clean-remote → 关于与许可**，可以直接展开下方五项的全文，无需联网。源码包另附[自建指南](docs/SELF-HOST.md)和[安全说明](SECURITY.md)。
 
 ## 首次连接
 
@@ -38,8 +40,30 @@ npm.cmd pack --ignore-scripts
 
 `check` 执行类型检查、构建和自动测试；`verify:release` 验证临时包；最后的 `pack` 生成可保留的本地包，不发布。另可在目标版本的 Windows DSH 会话中运行 `npm.cmd run smoke:desktop` 做隔离联验。它不验证实际安装或跨网连接。见[演示清单](docs/VERIFICATION.md)。
 
-## 来源与许可
+## 取用记录
 
-本项目独立维护，源自 ECNU/EduWork 远控模块 0.1.2 的历史 MIT 提交。感谢 JunieXD 和 Paraso42。本项目不代表上游团队。
+本项目基于 [ECNU/EduWork 远控模块 0.1.2](https://github.com/ECNU/EduWork/tree/a43a4d424c9d25668589dfe94a3871318ce299ff/packages/dsh-remote-access) 的历史 MIT 源码，保留加密隧道和设备配对设计。感谢 JunieXD 的正式实现与 Paraso42 的原型贡献。天下粮仓负责 clean-remote 的独立改造与维护，包括纯自建接入、DSH 0.3 适配和弱网恢复。项目不代表上游团队。详见[取用记录全文](UPSTREAM.md)。
 
-[取用记录](UPSTREAM.md) · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [版本变更](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md)
+## MIT 许可
+
+原始代码版权声明：Copyright (c) 2026 East China Normal University。
+
+clean-remote 新增与修改部分：Copyright (c) 2026 天下粮仓。
+
+允许使用、修改、再分发及商用。分发软件副本或实质性部分时，须保留版权声明和许可声明。软件按原样提供，不附带担保。以随包的 [MIT 英文全文](LICENSE) 为准。
+
+## 第三方声明
+
+构建共收录 17 项依赖许可。加密与字节处理包含 noise-handshake、b4a 和 sodium-javascript 等；中继使用 ws，数据校验和二维码使用 zod、uqr。各自的 MIT、ISC、Apache-2.0 条款继续适用。可在中继首页选择「开源许可」阅读全部原文。详见[依赖及声明](THIRD_PARTY_NOTICES.md)。
+
+## 版本变更
+
+- **beta.3**：明确衍生版作者，在设置页加入五项离线全文，插件详情直接展示各项说明。
+- **beta.2**：加入中继初始化、电脑导入、分项检测、可调等待时间和倒计时，修复设置导航小图标。
+- **beta.1**：完成独立自建、加密配对、逐台撤权和 DSH 0.3 适配。
+
+每版的范围与限制见[变更记录](CHANGELOG.md)。
+
+## 参与贡献
+
+报告问题时请给出版本、失败步骤、预期和实际结果。请勿提交密钥、邀请、日志原文或个人会话。修改代码请从独立分支开始，补充复现测试，运行 `npm run check` 与 `npm run verify:release` 后再提交。贡献须有权按 MIT 提供。详见[贡献指南](CONTRIBUTING.md)。

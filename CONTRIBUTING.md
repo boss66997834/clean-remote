@@ -1,6 +1,6 @@
 # 参与 clean-remote
 
-本项目独立维护，按 [MIT 许可](LICENSE) 提供。当前 `0.1.0-beta.2` 为本地演示版，目标为 Windows DSH `0.3.0-rc.2`。请先阅读[取用记录](UPSTREAM.md)和[安全说明](SECURITY.md)。
+clean-remote 由衍生版作者天下粮仓独立维护，按 [MIT 许可](LICENSE) 提供。当前 `0.1.0-beta.3` 为本地测试版，目标为 Windows DSH `0.3.0-rc.2`。请先阅读[取用记录](UPSTREAM.md)和[安全说明](SECURITY.md)。
 
 ## 报告问题
 

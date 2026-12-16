@@ -2,6 +2,8 @@ export const NS = 'settings.clean-remote'
 
 const zh = {
   locale: 'zh-CN', title: 'clean-remote',
+  about: '关于与许可', derivativeAuthor: '衍生版作者与维护者', upstream: '取用记录', mit: 'MIT 许可',
+  notices: '第三方声明', changes: '版本变更', contributing: '参与贡献',
   intro: '通过自己的中继，在手机或其他电脑的浏览器中使用这台电脑上的 DSH。只允许你信任的设备连接。',
   loading: '正在读取设置…', unavailable: '无法读取设置。请检查插件是否已启用。',
   readOnly: '当前设置为只读。', retry: '重试', cancel: '取消',
@@ -61,6 +63,8 @@ const zh = {
 
 const en: typeof zh = {
   locale: 'en', title: 'clean-remote',
+  about: 'About and licenses', derivativeAuthor: 'Derivative author and maintainer', upstream: 'Provenance (Chinese)', mit: 'MIT license',
+  notices: 'Third-party notices (Chinese)', changes: 'Changelog (Chinese)', contributing: 'Contributing (Chinese)',
   intro: 'Use DSH on this computer from a phone or another browser through your own relay. Only allow devices you trust.',
   loading: 'Loading settings…', unavailable: 'Settings are unavailable. Check that the plugin is enabled.',
   readOnly: 'These settings are read-only.', retry: 'Retry', cancel: 'Cancel',

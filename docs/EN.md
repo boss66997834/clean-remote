@@ -4,7 +4,9 @@
 
 Continue a DSH session in your phone’s browser through **your own relay**. Your computer connects out. Keep the DSH desktop port private. Remote access is off by default, with no preset relay.
 
-**0.1.0-beta.2 is an unreleased local demo targeting Windows DSH 0.3.0-rc.2.** Installation, upgrades, real phones on separate networks and mixed versions still need hands-on confirmation in a test environment. Use matching versions of the plugin, relay and web client.
+**0.1.0-beta.3 is a local test build targeting Windows DSH 0.3.0-rc.2.** Installation, upgrades, real phones on separate networks and mixed versions still need hands-on confirmation in a test environment. Use matching versions of the plugin, relay and web client.
+
+**Author and maintainer of the clean-remote derivative: 天下粮仓.** Corrections and additions are licensed under MIT. The original East China Normal University copyright and upstream credits remain in effect. See **Settings → clean-remote → About and licenses** for the offline documents.
 
 ## Build the local archive
 

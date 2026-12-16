@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "clean-remote",
-    "description": "Continue DSH sessions from a paired browser through your own relay. Off by default. Configure a relay address and access key, then confirm each trusted device on this computer."
+    "description": "Continue DSH sessions through your own relay. Open Settings → clean-remote to import, test and pair. Off by default. Only pair your own trusted devices. Derivative author and maintainer: 天下粮仓."
   }
 }

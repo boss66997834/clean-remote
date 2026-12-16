@@ -1,6 +1,8 @@
 # 第三方声明
 
-本项目 @ff-workcli/clean-remote 基于 ECNU/EduWork 的 @eduwork/dsh-remote-access 0.1.2 历史 MIT 源码。Copyright (c) 2026 East China Normal University。感谢 JunieXD（实现，#192）和 Paraso42（原型，#180；合作贡献记录 #206）。来源、提交标识与改动见 UPSTREAM.md。原许可全文见 LICENSE。
+本项目 @ff-workcli/clean-remote 基于 ECNU/EduWork 的 @eduwork/dsh-remote-access 0.1.2 历史 MIT 源码。Copyright (c) 2026 East China Normal University。感谢 JunieXD（实现，#192）和 Paraso42（原型，#180；合作贡献记录 #206）。
+
+clean-remote 衍生版作者与维护者：天下粮仓。新增与修改部分按 MIT 提供，不改变原始代码与第三方依赖的许可。来源与改动见 UPSTREAM.md，完整版权声明与许可见 LICENSE。
 
 构建按实际打包的依赖收集许可全文，随包放在 lib/THIRD_PARTY_LICENSES.txt，浏览器可在中继基址下的 licenses.txt 离线读取同一份声明与原文。精确版本由 package-lock.json 锁定。
 
