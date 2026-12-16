@@ -29,18 +29,19 @@ const web: BuildOptions = { ...common, platform: 'browser', target: ['es2022', '
 await rm(new URL('lib/', root), { recursive: true, force: true })
 const results = await Promise.all([
   build({ ...node, entryPoints: ['src/plugin.ts'], outfile: 'lib/index.js', external: ['@deepseek-ai/*'] }),
-  build({ ...node, entryPoints: ['src/typert.ts'], outfile: 'lib/typert.js', external: ['zod'] }),
+  build({ ...node, entryPoints: ['src/typert.ts'], outfile: 'lib/typert.js' }),
   // The settings page, in the module format DSH clients load plugin pages in.
   build({
     ...web, entryPoints: ['src/client/index.tsx'], outfile: 'lib/client.js', format: 'cjs', target: 'es2022', jsx: 'automatic',
-    external: ['react', 'react/*', '@deepseek-ai/dsh-client-ui-primitives'],
+    external: ['react', 'react/*', 'react-dom', 'react-dom/*'],
     banner: { js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(manifest.name)}, factory: (require) => { var module = { exports: {} }; var exports = module.exports;` },
     footer: { js: 'return module.exports; } });' },
   }),
   // The relay and the web client it serves: the loader page as a module, the
   // worker and the preamble as classic scripts (the preamble must run before DSH's own).
   build({
-    ...node, entryPoints: ['src/relay/main.ts'], outfile: 'lib/relay.js', external: ['bufferutil', 'utf-8-validate'],
+    ...node, entryPoints: ['src/relay/main.ts'], outfile: 'lib/relay.js',
+    define: { 'process.env.WS_NO_BUFFER_UTIL': 'true', 'process.env.WS_NO_UTF_8_VALIDATE': 'true' },
     // ws is CommonJS; give its requires a real `require` inside the ES module.
     banner: { js: "#!/usr/bin/env node\nimport { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);" },
   }),
@@ -67,7 +68,23 @@ const notices = await Promise.all([...bundled].sort().map(async directory => {
   if (file !== undefined) text = (await readFile(new URL(file, dir), 'utf8')).trim()
   else if (pkg.license === 'ISC' && typeof pkg.author === 'string') text = `Copyright (c) ${pkg.author}\n\n${ISC}`
   else throw new Error(`${pkg.name} ships no license file; add its notice by hand`)
-  return `${pkg.name} ${pkg.version} (${pkg.license})\n\n${text}`
+  // Keep the shipped text and the manifest label even where they disagree.
+  const tag = pkg.license === 'ISC' && text.startsWith('The MIT License')
+    ? 'manifest: ISC; included license: MIT — see THIRD_PARTY_NOTICES.md'
+    : pkg.license
+  if (tag !== pkg.license) {
+    if (!['sha256-wasm', 'sha512-wasm'].includes(pkg.name) || !text.includes('Copyright (c) 2020 Christophe Diederichs')) {
+      throw new Error(`Review the license discrepancy in ${pkg.name}`)
+    }
+    text += `\n\nISC text for the manifest declaration:\nCopyright (c) 2020 Christophe Diederichs\n\n${ISC}`
+  }
+  const additional = (await readdir(dir)).filter(item => /^notice(?:\..+)?$/i.test(item)).sort()
+  for (const notice of additional) text += '\n\n' + (await readFile(new URL(notice, dir), 'utf8')).trim()
+  return `${pkg.name} ${pkg.version} (${tag})\n\n${text}`
 }))
-await writeFile(new URL('lib/THIRD_PARTY_LICENSES.txt', root), `${notices.join(`\n\n${'-'.repeat(72)}\n\n`)}\n`)
+const thirdParty = `${notices.join(`\n\n${'-'.repeat(72)}\n\n`)}\n`
+await writeFile(new URL('lib/THIRD_PARTY_LICENSES.txt', root), thirdParty)
+const license = await readFile(new URL('LICENSE', root), 'utf8')
+const credits = await readFile(new URL('THIRD_PARTY_NOTICES.md', root), 'utf8')
+await writeFile(new URL('lib/web/licenses.txt', root), `${license}\n${credits}\n${thirdParty}`)
 console.log(`built ${manifest.name} with ${notices.length} bundled packages`)

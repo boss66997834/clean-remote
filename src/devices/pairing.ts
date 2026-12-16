@@ -88,7 +88,9 @@ export class Pairing {
     if (!this.#redeem(auth.invite)) return refuse(channel, 'invalid-invite')
     const name = auth.name ?? ''
     channel.send({ t: 'pending', host: hostName })
-    const answer = await this.#ask(channel, auth.key, name, await pairingCode(channel.hash))
+    const code = await pairingCode(channel.hash)
+    if (channel.signal.aborted) return undefined
+    const answer = await this.#ask(channel, auth.key, name, code)
     if (answer !== 'approved') return answer === 'closed' ? undefined : refuse(channel, answer)
     const device = { key: auth.key, name, pairedAt: new Date().toISOString() }
     await this.#store.add(device)

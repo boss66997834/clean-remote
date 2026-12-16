@@ -1,160 +1,114 @@
-/**
- * The Host's side of the relay. It keeps one registered control socket and,
- * for every device the relay announces, opens a fresh socket and hands it on
- * for the end-to-end handshake. A refused registration, a replaced identity or
- * a credential only the owner can renew stops it until the owner acts;
- * anything else is retried with backoff. A credential that expires is replaced
- * by registering again shortly before, on a new control socket; devices
- * already connected are not affected. A renewal that fails keeps the
- * registration in place, which the relay ends when its credential expires,
- * and is tried again with backoff; one that brings no later expiry is not
- * tried again.
- */
+/** Outbound control link. Never fall back to a different relay or retry a refused identity. */
+import type { HostIdentity } from '../devices/store.ts'
 import type { SocketLike } from '../protocol/channel.ts'
 import { Close } from '../protocol/close-codes.ts'
 import { PROTOCOL } from '../protocol/constants.ts'
-import { parseControl, RELAY_PATHS, signRegistration, type RelayCredential } from '../protocol/relay.ts'
-import type { HostIdentity } from '../devices/store.ts'
+import { parseControl, relayBase, RELAY_PATHS, signRegistration, type RelayCredential } from '../protocol/relay.ts'
 
 export type LinkState =
   | { readonly state: 'connecting' }
   | { readonly state: 'online' }
   | { readonly state: 'offline'; readonly reason: string; readonly retryAt: number }
-  /** The relay refused the credential or the signature (`Close.unauthorized`), or the protocol version (`Close.upgradeRequired`). */
   | { readonly state: 'refused'; readonly code: number; readonly reason: string }
-  /** Another process registered with this Host identity. */
   | { readonly state: 'replaced' }
-  /** There is no credential until the owner acts, e.g. signs in again. */
-  | { readonly state: 'lapsed' }
   | { readonly state: 'stopped' }
 
-/** A credential for one registration and, for one that expires, when (Unix seconds). */
-export interface Admission { readonly credential: RelayCredential; readonly expiresAt?: number }
-
+export interface Admission { readonly credential: RelayCredential }
 export interface RelayLinkOptions {
-  /** The relay's base URL, as `relayBase` gives it. */
   readonly relay: string
-  /** Asked before every registration; undefined when only the owner can get a new one, e.g. by signing in again. */
-  credential(): Promise<Admission | undefined>
+  credential(): Promise<Admission>
   readonly identity: HostIdentity
-  /** A device is waiting on this socket; it is open and accepted at the relay. */
   accept(socket: SocketLike): void
   onState(state: LinkState): void
   readonly pingMs?: number
   readonly pongMs?: number
   readonly backoffMs?: readonly number[]
-  /** Register again this long before the credential expires, but no sooner than `renewAfterMs` after registering. */
-  readonly renewBeforeMs?: number
-  readonly renewAfterMs?: number
+  readonly registerMs?: number
 }
 
 export class RelayLink {
-  readonly #options: RelayLinkOptions & Required<Pick<RelayLinkOptions, 'pingMs' | 'pongMs' | 'backoffMs' | 'renewBeforeMs' | 'renewAfterMs'>>
-  #control: WebSocket | undefined
-  /** The registration being renewed, kept until the new one is in place. */
-  #retiring: WebSocket | undefined
-  /** The next ping or reconnect. */
-  #timer: ReturnType<typeof setTimeout> | undefined
-  #pongDeadline: ReturnType<typeof setTimeout> | undefined
-  #renewal: ReturnType<typeof setTimeout> | undefined
-  /** When the credential of the current registration expires, if it does (Unix seconds). */
-  #expiresAt: number | undefined
+  readonly #options: Required<RelayLinkOptions>
+  #control?: WebSocket
+  readonly #opening = new Set<WebSocket>()
+  #timer?: ReturnType<typeof setTimeout>
   #failures = 0
   #stopped = true
 
   constructor(options: RelayLinkOptions) {
+    const relay = relayBase(options.relay)
+    if (!relay) throw new Error('Invalid relay address')
     this.#options = {
-      pingMs: 25_000, pongMs: 10_000, backoffMs: [1000, 2000, 5000, 10_000, 30_000, 60_000], renewBeforeMs: 5 * 60_000, renewAfterMs: 30_000, ...options,
+      pingMs: 25_000, pongMs: 10_000, registerMs: 15_000,
+      backoffMs: [1000, 2000, 5000, 10_000, 30_000, 60_000], ...options, relay,
     }
   }
 
   start(): void {
+    if (!this.#stopped) return
     this.#stopped = false
     this.#connect()
   }
 
-  stop(): void {
-    this.#stopped = true
-    this.#drop()
-    this.#options.onState({ state: 'stopped' })
-  }
+  stop(): void { this.#halt({ state: 'stopped' }) }
 
   #connect(): void {
-    if (this.#retiring === undefined) this.#options.onState({ state: 'connecting' })
-    const control = new WebSocket(this.#url(RELAY_PATHS.host))
-    this.#control = control
-    let expiresAt: number | undefined
+    if (this.#stopped) return
+    this.#options.onState({ state: 'connecting' })
+    const control = this.#control = new WebSocket(this.#url(RELAY_PATHS.host))
+    let phase: 'new' | 'signing' | 'sent' | 'online' | 'ping' = 'new'
+    this.#timer = setTimeout(() => this.#retry('registration timed out'), this.#options.registerMs)
+    const heartbeat = (): void => {
+      clearTimeout(this.#timer)
+      phase = 'online'
+      this.#timer = setTimeout(() => {
+        if (control !== this.#control || control.readyState !== WebSocket.OPEN) return
+        phase = 'ping'
+        control.send(JSON.stringify({ t: 'ping' }))
+        this.#timer = setTimeout(() => this.#retry('relay did not answer'), this.#options.pongMs)
+      }, this.#options.pingMs)
+    }
     control.addEventListener('message', ({ data }) => {
-      const message = typeof data === 'string' ? parseControl(data) : undefined
-      // The registration being replaced still passes on devices until the relay closes it.
-      if (message?.t === 'connect' && typeof message.id === 'string') return this.#open(message.id)
-      if (this.#control !== control) return
-      if (message?.t === 'challenge' && typeof message.nonce === 'string') {
-        void Promise.all([this.#options.credential(), signRegistration(this.#options.identity.signingKey, this.#options.relay, message.nonce)]).then(([admission, sig]) => {
-          if (this.#control !== control) return
-          if (admission === undefined) return this.#halt({ state: 'lapsed' })
-          expiresAt = admission.expiresAt
-          control.send(JSON.stringify({ t: 'register', protocol: PROTOCOL, hostId: this.#options.identity.hostId, sig, ...admission.credential }))
-        }, (error: Error) => this.#control === control && this.#failed(`no credential: ${error.message}`))
-      } else if (message?.t === 'registered') {
+      if (control !== this.#control) return
+      const message = typeof data === 'string' && data.length < 4096 ? parseControl(data) : undefined
+      if (phase === 'new' && message?.t === 'challenge' && typeof message.nonce === 'string') {
+        phase = 'signing'
+        const { identity, relay } = this.#options
+        void Promise.all([this.#options.credential(), signRegistration(identity.signingKey, relay, message.nonce)])
+          .then(([{ credential }, sig]) => {
+            if (this.#control !== control || control.readyState !== WebSocket.OPEN) return
+            phase = 'sent'
+            control.send(JSON.stringify({ t: 'register', protocol: PROTOCOL, hostId: identity.hostId, sig, accessKey: credential.accessKey }))
+          }).catch(() => { if (control === this.#control) this.#retry('registration failed') })
+      } else if (phase === 'sent' && message?.t === 'registered') {
         this.#failures = 0
-        this.#retiring?.close()
-        this.#retiring = undefined
+        heartbeat()
         this.#options.onState({ state: 'online' })
-        this.#ping(control)
-        // Without a later expiry there is nothing to renew to; the relay ends the registration when it lapses.
-        if (expiresAt !== undefined && expiresAt > (this.#expiresAt ?? 0)) {
-          const { renewBeforeMs, renewAfterMs } = this.#options
-          this.#renewal = setTimeout(() => this.#renew(), Math.max(expiresAt * 1000 - Date.now() - renewBeforeMs, renewAfterMs))
-        }
-        this.#expiresAt = expiresAt
-      } else if (message?.t === 'pong') {
-        clearTimeout(this.#pongDeadline)
-        this.#ping(control)
+      } else if (phase === 'ping' && message?.t === 'pong') {
+        heartbeat()
+      } else if ((phase === 'online' || phase === 'ping') && message?.t === 'connect' && typeof message.id === 'string') {
+        this.#open(message.id)
       } else {
         control.close(Close.protocolError, 'unexpected relay message')
       }
     })
-    control.addEventListener('close', ({ code, reason }) => {
-      if (this.#control !== control) return
-      if (code === Close.unauthorized || code === Close.upgradeRequired) this.#halt({ state: 'refused', code, reason })
+    control.addEventListener('close', ({ code }) => {
+      if (control !== this.#control) return
+      // Never echo the server's free-form close reason into logs or status.
+      if (code === Close.unauthorized || code === Close.upgradeRequired) this.#halt({ state: 'refused', code, reason: `refused (${code})` })
       else if (code === Close.replaced) this.#halt({ state: 'replaced' })
-      else this.#failed(reason || `closed (${code})`)
+      else this.#retry(`closed (${code})`)
     })
   }
 
-  /** Ping the relay after a pause; a missing pong means the path is dead even if the socket has not noticed. */
-  #ping(control: WebSocket): void {
-    this.#timer = setTimeout(() => {
-      control.send(JSON.stringify({ t: 'ping' }))
-      this.#pongDeadline = setTimeout(() => this.#retry('relay stopped answering'), this.#options.pongMs)
-    }, this.#options.pingMs)
-  }
-
-  /** Register again on a new control socket; the relay closes the current one once the new one is in place. */
-  #renew(): void {
-    clearTimeout(this.#timer)
-    clearTimeout(this.#pongDeadline)
-    this.#retiring = this.#control
-    this.#connect()
-  }
-
-  /** The control socket failed before or after registering; a renewal falls back on the registration it was to replace. */
-  #failed(reason: string): void {
-    const retiring = this.#retiring
-    if (retiring === undefined || retiring.readyState !== WebSocket.OPEN) return this.#retry(reason)
-    const control = this.#control
-    this.#control = retiring
-    this.#retiring = undefined
-    control?.close()
-    this.#ping(retiring)
-    const delays = this.#options.backoffMs
-    this.#renewal = setTimeout(() => this.#renew(), delays[Math.min(this.#failures++, delays.length - 1)]!)
-  }
-
   #open(id: string): void {
+    if (this.#opening.size >= 16) return
     const socket = new WebSocket(this.#url(RELAY_PATHS.accept))
+    this.#opening.add(socket)
+    const timer = setTimeout(() => socket.close(), 10_000)
+    socket.addEventListener('close', () => { clearTimeout(timer); this.#opening.delete(socket) }, { once: true })
     socket.addEventListener('open', () => {
+      clearTimeout(timer)
+      if (!this.#opening.delete(socket) || this.#stopped) return socket.close()
       socket.send(JSON.stringify({ t: 'accept', id }))
       this.#options.accept(socket)
     }, { once: true })
@@ -165,27 +119,23 @@ export class RelayLink {
     if (this.#stopped) return
     const delays = this.#options.backoffMs
     const delay = delays[Math.min(this.#failures++, delays.length - 1)]!
-    this.#options.onState({ state: 'offline', reason, retryAt: Date.now() + delay })
     this.#timer = setTimeout(() => this.#connect(), delay)
+    this.#options.onState({ state: 'offline', reason, retryAt: Date.now() + delay })
   }
 
   #halt(state: LinkState): void {
-    this.#drop()
     this.#stopped = true
+    this.#drop()
     this.#options.onState(state)
   }
 
-  /** Abandon the control socket, and one being renewed; their later events are ignored. */
   #drop(): void {
     clearTimeout(this.#timer)
-    clearTimeout(this.#pongDeadline)
-    clearTimeout(this.#renewal)
-    const control = this.#control, retiring = this.#retiring
+    const old = this.#control
     this.#control = undefined
-    this.#retiring = undefined
-    this.#expiresAt = undefined
-    control?.close()
-    retiring?.close()
+    old?.close()
+    for (const socket of this.#opening) socket.close()
+    this.#opening.clear()
   }
 
   #url(path: string): string {
@@ -195,28 +145,21 @@ export class RelayLink {
   }
 }
 
-/**
- * Register once and report how the relay answered: `online`, `refused`,
- * `lapsed`, or `offline` when the socket failed first or nothing came in time.
- * Never retries; `stopped` once aborted. Registering takes over a registration
- * of the same identity, so this is only for a Host whose link is not running.
- */
+/** A probe never takes over a running Host and never retries. */
 export function probe(options: Pick<RelayLinkOptions, 'relay' | 'credential' | 'identity'>, signal: AbortSignal, timeoutMs = 10_000): Promise<LinkState> {
   if (signal.aborted) return Promise.resolve({ state: 'stopped' })
   return new Promise(resolve => {
-    // The link reports a state before it schedules what follows; stopping after that cancels it.
-    const settle = (state: LinkState): void => {
-      clearTimeout(timer)
-      queueMicrotask(() => link.stop())
-      resolve(state)
-    }
-    const timer = setTimeout(() => settle({ state: 'offline', reason: 'timed out', retryAt: Date.now() }), timeoutMs)
-    const link: RelayLink = new RelayLink({
-      ...options,
-      accept: socket => socket.close(),
-      onState: state => state.state !== 'connecting' && state.state !== 'stopped' && settle(state),
+    const stop = (): void => { link.stop(); resolve({ state: 'stopped' }) }
+    const link = new RelayLink({
+      ...options, registerMs: timeoutMs, accept: socket => socket.close(),
+      onState(state) {
+        if (state.state === 'connecting' || state.state === 'stopped') return
+        signal.removeEventListener('abort', stop)
+        link.stop()
+        resolve(state)
+      },
     })
-    signal.addEventListener('abort', () => settle({ state: 'stopped' }), { once: true })
+    signal.addEventListener('abort', stop, { once: true })
     link.start()
   })
 }

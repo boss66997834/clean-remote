@@ -35,8 +35,9 @@ worker.addEventListener('fetch', event => {
 })
 
 async function answer(request: Request, hostId: string, url: string): Promise<Response> {
-  const cache = request.method === 'GET' && (url.startsWith('/assets/') || /[?&]rev=/.test(url)) ? await caches.open(`host-${hostId}`) : undefined
-  const cached = await cache?.match(request)
+  const cacheable = request.method === 'GET' && (url.startsWith('/assets/') || (url.startsWith('/plugins/') && /[?&]rev=/.test(url)))
+  const cache = cacheable ? await caches.open(`dsh-selfhost-v1 ${base.pathname}${hostId}`).catch(() => undefined) : undefined
+  const cached = await cache?.match(request).catch(() => undefined)
   if (cached !== undefined) return cached
   const reply = await viaLoader(hostId, {
     method: request.method,
@@ -58,19 +59,29 @@ async function answer(request: Request, hostId: string, url: string): Promise<Re
     return new Response(html, { status: reply.status, headers })
   }
   const response = new Response(NULL_BODY.has(reply.status) || request.method === 'HEAD' ? null : body, { status: reply.status, headers })
-  if (cache !== undefined && response.ok) await cache.put(request, response.clone())
+  // A full or disabled cache must not prevent the application from starting.
+  if (cache !== undefined && response.ok) await cache.put(request, response.clone()).catch(() => {})
   return response
 }
 
 /** Ask the loader page of this Host, which owns its tunnel. */
 async function viaLoader(hostId: string, request: BridgeRequest): Promise<BridgeResponse> {
   const windows = await worker.clients.matchAll({ type: 'window', includeUncontrolled: true })
-  const loader = windows.find(client => new URL(client.url).pathname === base.pathname + hostPath(hostId))
+  const loader = windows.find(client => {
+    const url = new URL(client.url)
+    return url.origin === base.origin && url.pathname === base.pathname + hostPath(hostId)
+  })
   if (loader === undefined) return { error: `no loader page is open for ${appPath(hostId)}` }
   const { port1, port2 } = new MessageChannel()
-  const reply = new Promise<BridgeResponse>(resolve => {
-    port1.onmessage = ({ data }: MessageEvent<BridgeResponse>) => resolve(data)
-  })
-  loader.postMessage({ kind: 'fetch', request }, [port2, ...request.body === undefined ? [] : [request.body]])
-  return reply
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await new Promise<BridgeResponse>(resolve => {
+      timer = setTimeout(() => resolve({ error: 'loader timed out' }), 120_000)
+      port1.onmessage = ({ data }: MessageEvent<BridgeResponse>) => resolve(data)
+      loader.postMessage({ kind: 'fetch', request }, [port2, ...request.body === undefined ? [] : [request.body]])
+    })
+  } finally {
+    clearTimeout(timer)
+    port1.close()
+  }
 }

@@ -5,7 +5,7 @@ import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Relay, type RelayOptions } from '../src/relay/relay.ts'
 
-export const ACCESS_KEY = 'issued-to-this-host'
+export const ACCESS_KEY = 'local-fixture-access-for-a-loopback-relay'
 
 /** The credential option of a Host that registers with an access key. */
 export const withKey = (accessKey = ACCESS_KEY) => async () => ({ credential: { accessKey } })

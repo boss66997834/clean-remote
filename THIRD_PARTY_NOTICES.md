@@ -1,9 +1,12 @@
 # 第三方声明
 
-`@eduwork/dsh-remote-access` 使用 MIT 许可证。发布产物打包了下列软件包的代码；构建脚本从实际打包的依赖收集各包的许可证全文，随包放在 `lib/THIRD_PARTY_LICENSES.txt`。精确版本见 `package-lock.json`。
+本项目 @ff-workcli/dsh-remote-selfhost 基于 ECNU/EduWork 的 @eduwork/dsh-remote-access 0.1.2 历史 MIT 源码。Copyright (c) 2026 East China Normal University。感谢 JunieXD（实现，#192）和 Paraso42（原型，#180；合作贡献记录 #206）。来源、提交标识与改动见 UPSTREAM.md。原许可全文见 LICENSE。
 
-- 宿主插件与网页客户端的加密：`noise-handshake`、`b4a`（Apache-2.0），`sodium-javascript`、`sodium-universal`、`blake2b-wasm`、`siphash24`、`xsalsa20`（MIT），`blake2b`、`chacha20-universal`、`nanoassert`、`sha256-universal`、`sha256-wasm`、`sha512-universal`、`sha512-wasm`（ISC）。
-- 中继服务：`ws`（MIT）。
-- 设置页：`zod`、`uqr`（MIT）。
+构建按实际打包的依赖收集许可全文，随包放在 lib/THIRD_PARTY_LICENSES.txt，浏览器可在中继基址下的 licenses.txt 离线读取同一份声明与原文。精确版本由 package-lock.json 锁定。
 
-DeepSeek Harness 软件包、`@deepseek-ai/cordis`、`@deepseek-ai/schemastery` 和 React 由宿主提供，作为 peer dependency 出现，不打包进本包，也不表示其作者认可本项目。网页图标取自 EduWork 自有 Logo，随本项目 MIT 许可提供。
+- 加密与字节处理：noise-handshake、b4a（Apache-2.0），sodium-javascript、sodium-universal、blake2b-wasm、siphash24、xsalsa20（MIT），blake2b、chacha20-universal、nanoassert、sha256-universal、sha512-universal（ISC）。
+- sha256-wasm 2.2.2 与 sha512-wasm 2.3.4 的 npm 清单声明 ISC，包中附带 MIT 文本，署名 Copyright (c) 2020 Christophe Diederichs。两者均保留所附 MIT 全文，并补充清单对应的 ISC 文本；不据此推定作者另行授予双许可证。
+- 中继服务：ws（MIT）。
+- RPC 数据校验与本地二维码：zod、uqr（MIT）。
+
+DeepSeek Harness、Cordis、Schemastery 和 React 在运行时由宿主提供，不随包分发。图标为本项目新绘。本项目为独立衍生作品，不代表原项目、学校或平台，未获其官方背书。

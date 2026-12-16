@@ -24,11 +24,13 @@ export function remoteHandler(adapter: HostAdapter, peer: Peer, onRefused: (name
   return {
     async fetch(request) {
       const { pathname } = new URL(request.url)
-      if (pathname !== '/api' && !pathname.startsWith('/api/')) return adapter.page(request)
+      if (pathname !== '/api' && !pathname.startsWith('/api/')) return adapter.page(request, peer)
       if (allowsApiRequest(request.method, pathname)) return adapter.api(request, peer)
-      const body = request.method === 'POST' ? await request.text() : ''
+      const body = request.method === 'POST' ? await boundedBody(request) : ''
       const call = rpcCall(body)
-      if (allowsApiCall(request.method, pathname, call?.payload?.args)) return adapter.api(new Request(request, { body }), peer)
+      if (call && call.method === pathname.slice(5) && allowsApiCall(request.method, pathname, call.payload?.args)) {
+        return adapter.api(new Request(request.url, { method: 'POST', body, signal: request.signal, headers: { 'content-type': 'application/json' } }), peer)
+      }
       onRefused(`${request.method} ${pathname}`)
       return refusal(call?.rpcId, new Refused(pathname.slice('/api/'.length)))
     },
@@ -44,7 +46,7 @@ export function remoteHandler(adapter: HostAdapter, peer: Peer, onRefused: (name
 const failureOf = (error: Refused): StreamFailure => ({ code: FORBIDDEN, message: error.message, details: { endpoint: error.endpoint } })
 
 /** The fields of a DSH RPC request body the gate reads, when the body is one. */
-function rpcCall(body: string): { rpcId?: unknown; payload?: { args?: unknown } } | undefined {
+function rpcCall(body: string): { rpcId?: unknown; method?: string; payload?: { args?: unknown } } | undefined {
   try {
     return Object(JSON.parse(body))
   } catch {
@@ -52,8 +54,26 @@ function rpcCall(body: string): { rpcId?: unknown; payload?: { args?: unknown } 
   }
 }
 
+/** Read enough to correlate a rejected RPC, without buffering arbitrary uploads. */
+async function boundedBody(request: Request): Promise<string> {
+  const reader = request.body?.getReader()
+  if (!reader) return ''
+  const decoder = new TextDecoder()
+  let bytes = 0, text = ''
+  for (;;) {
+    const part = await reader.read()
+    if (part.done) return text + decoder.decode()
+    bytes += part.value.byteLength
+    if (bytes > 32768) { await reader.cancel(); return '' }
+    text += decoder.decode(part.value, { stream: true })
+  }
+}
+
 /** An RPC refusal carries DSH's response envelope for its rpcId; other routes get a plain 403. */
 function refusal(rpcId: unknown, error: Refused): Response {
-  if (typeof rpcId !== 'string') return new Response(error.message, { status: 403 })
-  return Response.json({ type: 'server-response', rpcId, result: { ok: false, error: failureOf(error) } })
+  // Never show a blocking banner for routine background subscriptions.
+  const headers = /^(?:settings\/(?:mutate|replace|update)|session\/create|actionCards\/act|commands\/execute|desktopFiles\/open|terminal\/create|workspace\/archiveAllSessions)$/.test(error.endpoint)
+    ? { 'x-selfhost-policy': 'local-only' } : undefined
+  if (typeof rpcId !== 'string') return new Response(error.message, { status: 403, headers })
+  return Response.json({ type: 'server-response', rpcId, result: { ok: false, error: failureOf(error) } }, { headers })
 }

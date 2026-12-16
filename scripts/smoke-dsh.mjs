@@ -1,0 +1,218 @@
+/** Run inside Node from a DSH installation. No profile, real models, saved credentials or external addresses. */
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { createRequire, registerHooks } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { gunzipSync } from 'node:zlib'
+
+const root = process.argv[2] ? resolve(process.argv[2]) : fileURLToPath(new URL('../', import.meta.url))
+const install = process.env.DSH_INSTALL_DIR
+if (!install) throw new Error('Set DSH_INSTALL_DIR to the installed @deepseek-ai/dsh package directory')
+const dsh = createRequire(resolve(install, 'package.json'))
+const runtime = dsh('./package.json')
+const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+assert.equal(pkg.name, '@ff-workcli/dsh-remote-selfhost')
+assert.equal(pkg.private, true)
+assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
+assert.equal(pkg.exports['.'], './lib/index.js')
+assert.equal(pkg.exports['./typert'], './lib/typert.js')
+const patch = await readFile(join(root, pkg.dsh.bundle.patch), 'utf8')
+assert.match(patch, /id: ff-remote-selfhost\n/)
+assert.ok(patch.includes(`name: '${pkg.name}'`))
+assert.match(patch, /enabled: false\s*$/)
+assert.equal(runtime.name, '@deepseek-ai/dsh')
+assert.equal(runtime.version, pkg.engines.dsh)
+assert.equal(dsh('@deepseek-ai/dsh-app-boot').evaluatePluginCompatibility(pkg, {}, runtime.version), undefined)
+const home = await mkdtemp(join(tmpdir(), 'selfhost-smoke-'))
+process.env.DSH_HOME = home
+const timeLimit = setTimeout(() => { console.error('DSH smoke deadline'); process.exit(1) }, 30_000)
+const { Context } = dsh('@deepseek-ai/cordis')
+const ctx = new Context()
+const server = createServer()
+let relay, phone, socket, hooks, detachEvents
+const until = async check => {
+  for (let i = 0; i < 250; i++) { if (await check()) return; await wait(20) }
+  throw new Error('Local integration step timed out')
+}
+
+try {
+  // Resolve peer modules from the tested Host, never from an old installed plugin.
+  hooks = registerHooks({ resolve(specifier, context, next) {
+    if (specifier.startsWith('@deepseek-ai/') && context.parentURL?.startsWith(pathToFileURL(join(root, 'lib')).href)) {
+      return { shortCircuit: true, url: pathToFileURL(dsh.resolve(specifier)).href }
+    }
+    return next(specifier, context)
+  } })
+  const { default: Plugin } = await import(pathToFileURL(join(root, pkg.exports['.'])))
+  const { TYPERT } = await import(pathToFileURL(join(root, pkg.exports['./typert'])))
+  const { Relay } = await import('../src/relay/relay.ts')
+  const { webClient } = await import('../src/relay/web.ts')
+  const auth = await import('../src/protocol/auth.ts')
+  const { Channel } = await import('../src/protocol/channel.ts')
+  const { prologue } = await import('../src/protocol/noise.ts')
+  const { RELAY_PATHS } = await import('../src/protocol/relay.ts')
+  const { TunnelClient } = await import('../src/protocol/tunnel.ts')
+  const key = randomBytes(32).toString('base64url')
+  await new Promise((done, fail) => server.once('error', fail).listen(0, '127.0.0.1', done))
+  const url = `http://127.0.0.1:${server.address().port}/smoke/`
+  relay = new Relay({ url, accessKeys: [key] })
+  const serve = webClient(join(root, 'lib/web'), url)
+  server.on('request', (req, res) => void serve(req, res))
+  server.on('upgrade', (req, connection, head) => relay.upgrade(req, connection, head) || connection.destroy())
+  const sample = await fetch(url)
+  assert.equal(sample.status, 200)
+  assert.match(await sample.text(), /<base href="\/smoke\/">/)
+  for (const name of ['sw.js', 'loader.js', 'preamble.js', 'licenses.txt', 'manifest.webmanifest', 'icon.svg', 'loader.css']) {
+    const response = await fetch(url + name)
+    assert.equal(response.status, 200, name)
+    const text = await response.text()
+    assert.ok(text.length > 50)
+    if (name === 'licenses.txt') assert.match(text, /East China Normal University/)
+  }
+  console.log('PASS relay: packaged resources, attribution, prefixed base')
+  const mount = async (name, cfg) => {
+    const mod = dsh(`@deepseek-ai/${name}`)
+    await ctx.plugin(mod.default ?? mod, cfg)
+  }
+  await mount('dsh-host-webserver', { host: '127.0.0.1', port: 0 })
+  await mount('dsh-client-connection')
+  await mount('dsh-typert-registry')
+  await mount('dsh-api-remote-access')
+  await mount('dsh-api-gateway')
+  const distIndex = join(dirname(dsh.resolve('@deepseek-ai/dsh-web-frontend/package.json')), 'dist', 'index.html')
+  await mount('dsh-host-frontend-static', { distIndex })
+  ctx.provide('credentials', { resolve: async ref => {
+    assert.equal(ref, 'FF_REMOTE_SELFHOST_KEY')
+    return { value: JSON.stringify({ relay: url, accessKey: key }) }
+  } })
+  // Real DSH settings controller with a deliberately offline model catalogue.
+  ctx.provide('llm', { listProviders: () => [{ id: 'fixture', name: 'Local test' }],
+    listModels: async () => [{ id: 'demo', name: 'Demo only' }], resolveModelInfo: async () => ({}) })
+  ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'fixture', model: 'demo' }),
+    saveSelection: () => assert.fail('default model write') })
+  ctx.typert.register(dsh('@deepseek-ai/dsh-api-settings-controller/typert').TYPERT)
+  await ctx.plugin(dsh('@deepseek-ai/dsh-api-settings-controller').ModelController)
+  ctx.typert.register(dsh('@deepseek-ai/dsh-api-remote-access/typert').TYPERT)
+  const sampleId = 'synthetic-session'
+  ctx.provide('sessions', { get: () => undefined })
+  ctx.provide('agents', { get: () => undefined })
+  ctx.provide('sessionQuery', { listSessions: async () => [{ header: { id: sampleId, createdAt: 1, cwd: home } }] })
+  ctx.provide('sessionProjections', {
+    onEventChanged: () => () => {}, summaryKeys: () => [], getProjectionsFromCache: () => undefined, register: async () => ({}),
+  })
+  ctx.provide('workspaceRegistry', { get: () => undefined })
+  ctx.provide('attachments', {})
+  ctx.provide('fileUploads', { registerAgentResolver: () => () => {} })
+  ctx.typert.register(dsh('@deepseek-ai/dsh-api-session-controller/typert').TYPERT)
+  await mount('dsh-api-session-controller')
+  const pendingAction = Promise.withResolvers()
+  const issue = Promise.withResolvers()
+  const agent = { id: sampleId }
+  detachEvents = ctx.typertGateway.registerRemoteEvents(async function* (signal) {
+    const end = new Promise(done => signal.addEventListener('abort', done, { once: true }))
+    await Promise.race([issue.promise, end])
+    if (signal.aborted) return
+    yield {
+      event: 'test/confirmation', context: { value: ctx, subject: agent, agentId: sampleId },
+      request: { agent, label: 'synthetic decision only' }, resolve: pendingAction.resolve, reject: pendingAction.reject,
+    }
+    await end
+  }, { home })
+  ctx.typert.register(TYPERT)
+  const fiber = await ctx.plugin(Plugin, { enabled: true, relay: url, hostName: 'Test host' })
+  const devices = ctx.get('selfhostDevices')
+  assert.ok(devices)
+  await until(async () => (await devices.status()).link?.state === 'online')
+  const api = ctx.connection.createSharedFetchHandler('/api')
+  let id = 0
+  const request = (method, args = {}) => ({ method: 'POST', url: '/api/' + method,
+    headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode(JSON.stringify({
+      type: 'client-request', method, payload: { args }, rpcId: 'local-' + ++id,
+    })) })
+  const local = async (action, args) => {
+    const req = request('selfhostDevices/' + action, args)
+    const res = await api.fetch(new Request('http://localhost' + req.url, req), ctx.connection.browserPeer)
+    const result = (await res.json()).result
+    assert.equal(result.ok, true, action + ': ' + result.error?.code)
+    return result.value
+  }
+  const { invite } = await local('createInvite')
+  const paired = auth.parsePairingLink(new URL(invite.link).hash)
+  socket = new WebSocket(url.replace('http:', 'ws:') + RELAY_PATHS.connect + paired.hostId)
+  await new Promise((done, fail) => {
+    socket.addEventListener('message', e => JSON.parse(e.data).t === 'open' ? done() : fail(new Error('not paired')), { once: true })
+    socket.addEventListener('close', () => fail(new Error('closed')), { once: true })
+  })
+  phone = await Channel.connect(socket, paired.hostKey, prologue('relay', paired.hostId), AbortSignal.timeout(3000))
+  const device = await auth.generateDeviceKey()
+  phone.send(await auth.deviceAuth(device, phone.hash, { invite: paired.invite, name: 'Loopback' }))
+  assert.equal((await phone.receive()).header.t, 'pending')
+  await until(async () => (await local('status')).pending.length === 1)
+  const pending = (await local('status')).pending[0]
+  assert.equal(pending.code, await auth.pairingCode(phone.hash))
+  await local('decide', { key: pending.key, approved: true })
+  assert.equal((await phone.receive()).header.t, 'ready')
+  console.log('PASS DSH ' + runtime.version + ': Typert credentials fixture, local approval and encrypted device admission')
+  const revoked = Promise.withResolvers()
+  const client = new TunnelClient(phone, revoked.resolve)
+  const page = await client.fetch({ method: 'GET', url: '/', headers: { 'accept-encoding': 'gzip' } })
+  assert.equal(page.status, 200)
+  const shell = gunzipSync(await page.arrayBuffer()).toString()
+  assert.ok(shell.includes('__DSH_REMOTE_ACCESS__'), 'missing DSH page peer')
+  const asset = shell.match(/(?:src|href)="(?:\.\/|\/)?(assets\/[^"?]+\.js)"/)
+  assert.ok(asset, 'no browser asset')
+  const response = await client.fetch({ method: 'GET', url: '/' + asset[1] })
+  assert.equal(response.status, 200)
+  assert.ok((await response.arrayBuffer()).byteLength > 0)
+  const invoke = async (name, args) => (await (await client.fetch(request(name, args))).json()).result
+  const catalog = await invoke('models/catalog')
+  assert.equal(catalog.ok, true, catalog.error?.code)
+  assert.equal(catalog.value.groups[0].models[0].id, 'demo')
+  const wrongMethod = { ...request('credentials/set'), url: '/api/models/catalog' }
+  assert.equal((await (await client.fetch(wrongMethod)).json()).result.error.code, 'gateway/bad-request')
+  for (const denied of ['models/initializeDefaultModel', 'credentials/describe', 'terminal/create', 'selfhostDevices/status', 'permissionPresets/set']) {
+    assert.equal((await invoke(denied)).error.code, 'remote-access/forbidden')
+  }
+  console.log('PASS encrypted DSH resource load + real ModelController; mutations and device administration denied')
+  const sessions = await invoke('session/list', { _request: {} })
+  assert.equal(sessions.ok, true, sessions.error?.code)
+  assert.deepEqual(sessions.value.items.map(row => row.sessionId), [sampleId])
+  const events = new AbortController()
+  const snapshot = client.openStream('remoteAccess/follow', { args: {} }, events.signal)
+  assert.equal((await snapshot.next()).value.type, 'baseline')
+  const stream = client.openStream('$events', { args: {} }, events.signal)
+  const ready = (await stream.next()).value
+  assert.equal(ready.type, 'ready')
+  issue.resolve()
+  const prompt = (await stream.next()).value
+  assert.equal(prompt.type, 'waterfall')
+  assert.equal(prompt.event, 'test/confirmation')
+  const outcome = { kind: 'result', value: 'declined' }
+  const reply = await invoke('$events/result', { clientId: ready.clientId, eventId: prompt.eventId, outcome })
+  assert.equal(reply.ok, true, reply.error?.code)
+  assert.deepEqual(await pendingAction.promise, outcome)
+  events.abort()
+  console.log('PASS real SessionController + synthetic record, permission snapshot and synthetic approval rejection over the real events channel')
+  await local('revoke', { key: pending.key })
+  assert.equal((await revoked.promise).t, 'revoked')
+  assert.deepEqual((await local('status')).devices, [])
+  await fiber.dispose()
+  assert.equal(ctx.get('selfhostDevices'), undefined)
+  console.log('PASS active device revocation, service disposal')
+} finally {
+  phone?.close()
+  socket?.close()
+  await detachEvents?.()
+  await ctx.fiber.dispose()
+  relay?.close()
+  server.closeAllConnections()
+  await new Promise(resolve => server.close(resolve))
+  hooks?.deregister()
+  await rm(home, { recursive: true, force: true })
+  clearTimeout(timeLimit)
+}

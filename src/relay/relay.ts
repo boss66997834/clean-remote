@@ -4,13 +4,9 @@
  * able to decrypt them. Pairs are independent sockets, so TCP backpressure
  * works end to end and one slow device never delays another.
  *
- * A Host is admitted by an access key the operator issued, or by an ID Token
- * of an organization the operator admits. What an ID Token admits, the
- * registration and the connections paired under it, lasts until the token
- * expires, unless the Host registers again with a newer one; a Host that only
- * lost its control socket keeps its connections. Limits keep one address from
- * guessing credentials, one member from holding many registrations and one
- * Host from being flooded with connections.
+ * A Host needs both an operator-issued access key and a fresh signature.
+ * Losing the control socket does not interrupt established pairs. Limits
+ * bound refused registrations by address and device connections by Host.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
@@ -19,19 +15,14 @@ import { WebSocket, WebSocketServer, type RawData } from 'ws'
 import { base64url } from '../protocol/bytes.ts'
 import { Close } from '../protocol/close-codes.ts'
 import { MAX_MESSAGE, PROTOCOL } from '../protocol/constants.ts'
-import { parseControl, RELAY_PATHS, verifyRegistration, type ControlMessage } from '../protocol/relay.ts'
-import { IssuerUnavailable, type IdTokens } from './id-token.ts'
+import { parseControl, relayBase, RELAY_PATHS, verifyRegistration, type ControlMessage } from '../protocol/relay.ts'
 import { RateLimit } from './limits.ts'
 
 export interface RelayOptions {
-  /** Base URL Hosts and devices reach, as `relayBase` gives it, e.g. `https://example.edu/eduwork-remote/`; bound into every registration. */
+  /** Public base URL, bound into every registration signature. */
   readonly url: string
   /** Credentials the operator issued to Host owners. */
-  readonly accessKeys?: readonly string[]
-  /** Admits the members of an organization by the ID Tokens its sign-in issues. */
-  readonly idTokens?: Pick<IdTokens, 'verify'>
-  /** Hosts one member may have registered at once. */
-  readonly maxHostsPerMember?: number
+  readonly accessKeys: readonly string[]
   /** Refused registrations from one address per minute; past that it is refused without a check. */
   readonly refusalsPerMinute?: number
   /** Device connections one Host is asked to accept per minute. */
@@ -46,42 +37,32 @@ export interface RelayOptions {
   readonly maxConnectionsPerHost?: number
 }
 
-/** The member a credential admits (none for an access key) and, for an ID Token, until when in Unix seconds. */
-interface Admission { readonly member?: string; readonly expiresAt?: number }
-
 /** A paired destination holding more than this unsent stops the relay reading from its source. */
 const HIGH_WATER = 1024 * 1024
 
-/** A registered Host: its control socket and, if admitted by ID Token, the member. */
-interface Registration { readonly ws: WebSocket; readonly member?: string }
-
 export class Relay {
-  readonly #options: Required<Omit<RelayOptions, 'idTokens'>> & Pick<RelayOptions, 'idTokens'>
+  readonly #options: Required<Omit<RelayOptions, 'accessKeys'>>
   readonly #keys: Buffer[]
   readonly #server = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE })
-  readonly #hosts = new Map<string, Registration>()
-  /** Registered Host ids by member. */
-  readonly #members = new Map<string, Set<string>>()
+  readonly #hosts = new Map<string, WebSocket>()
   readonly #refusals: RateLimit
   readonly #connects: RateLimit
   readonly #connections = new Map<string, number>()
-  /** Both ends of every paired connection, by Host. */
-  readonly #pairs = new Map<string, Set<WebSocket>>()
-  /** When the credential of each Host admitted by ID Token runs out. */
-  readonly #deadlines = new Map<string, NodeJS.Timeout>()
   readonly #waiting = new Map<string, { device: WebSocket; hostId: string; timer: NodeJS.Timeout }>()
   readonly #alive = new WeakSet<WebSocket>()
   readonly #heartbeat: NodeJS.Timeout
-  /** The path below which the relay's endpoints are, ending in `/`. */
-  readonly #path: string
+  readonly #base: URL
 
-  constructor(options: RelayOptions) {
+  constructor({ accessKeys, ...options }: RelayOptions) {
+    const url = relayBase(options.url)
+    if (url === undefined) throw new TypeError('Invalid relay URL')
+    if (!accessKeys?.length || accessKeys.some(key => !key.trim())) throw new TypeError('Relay access keys are required')
     this.#options = {
-      accessKeys: [], timeoutMs: 10_000, heartbeatMs: 25_000, maxConnectionsPerHost: 16, maxHostsPerMember: 5,
-      refusalsPerMinute: 10, connectsPerMinute: 60, address: request => request.socket.remoteAddress ?? '', ...options,
+      timeoutMs: 10_000, heartbeatMs: 25_000, maxConnectionsPerHost: 16,
+      refusalsPerMinute: 10, connectsPerMinute: 60, address: request => request.socket.remoteAddress ?? '', ...options, url,
     }
-    this.#keys = this.#options.accessKeys.map(digest)
-    this.#path = new URL(options.url).pathname
+    this.#keys = accessKeys.map(digest)
+    this.#base = new URL(url)
     this.#refusals = new RateLimit(this.#options.refusalsPerMinute)
     this.#connects = new RateLimit(this.#options.connectsPerMinute)
     this.#heartbeat = setInterval(() => {
@@ -102,13 +83,19 @@ export class Relay {
 
   /** Take over an HTTP upgrade; false when the path is not a relay endpoint. */
   upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): boolean {
-    const pathname = new URL(request.url ?? '/', 'http://relay').pathname
-    if (!pathname.startsWith(this.#path)) return false
-    const path = pathname.slice(this.#path.length)
+    // Match the raw request target: never resolve a foreign authority or dot segments.
+    const target = request.url ?? ''
+    if (!target.startsWith(this.#base.pathname)) return false
+    if (request.headers.origin !== undefined && request.headers.origin !== this.#base.origin) return false
+    const path = target.slice(this.#base.pathname.length)
     let route: ((ws: WebSocket) => void) | undefined
     if (path === RELAY_PATHS.host) route = ws => this.#host(ws, this.#options.address(request))
     else if (path === RELAY_PATHS.accept) route = ws => this.#accept(ws)
-    else if (path.startsWith(RELAY_PATHS.connect)) route = ws => this.#device(ws, path.slice(RELAY_PATHS.connect.length))
+    else if (path.startsWith(RELAY_PATHS.connect)) {
+      const hostId = path.slice(RELAY_PATHS.connect.length)
+      if (!/^[A-Za-z0-9_-]+$/.test(hostId)) return false
+      route = ws => this.#device(ws, hostId)
+    }
     if (route === undefined) return false
     this.#server.handleUpgrade(request, socket, head, ws => {
       this.#alive.add(ws)
@@ -123,7 +110,6 @@ export class Relay {
   /** Stop accepting and close every socket as unavailable. */
   close(): void {
     clearInterval(this.#heartbeat)
-    for (const deadline of this.#deadlines.values()) clearTimeout(deadline)
     for (const socket of this.#server.clients) socket.close(Close.unavailable, 'relay stopped')
     this.#server.close()
   }
@@ -140,77 +126,27 @@ export class Relay {
       if (message?.t !== 'register' || typeof hostId !== 'string' || typeof sig !== 'string') return ws.close(Close.protocolError, 'expected register')
       if (message.protocol !== PROTOCOL) return ws.close(Close.upgradeRequired, `relay serves ${PROTOCOL}`)
       if (!this.#refusals.allows(address)) return ws.close(Close.overLimit, 'too many refused registrations')
-      const refuse = (reason: string): void => {
+      if (typeof message.accessKey !== 'string' || !this.#allowed(message.accessKey) || !await verifyRegistration(hostId, this.#options.url, nonce, sig)) {
         this.#refusals.take(address)
-        ws.close(Close.unauthorized, reason)
+        return ws.close(Close.unauthorized, 'registration refused')
       }
-      if (!await verifyRegistration(hostId, this.#options.url, nonce, sig)) return refuse('registration refused')
-      let admission: Admission | undefined
-      try {
-        admission = await this.#admit(message)
-      } catch (error) {
-        return ws.close(Close.unavailable, (error as IssuerUnavailable).message)
-      }
-      if (admission === undefined) return refuse('registration refused')
-      const { member, expiresAt } = admission
-      const hosts = member === undefined ? undefined : this.#members.get(member) ?? new Set<string>()
-      if (hosts !== undefined && !hosts.has(hostId) && hosts.size >= this.#options.maxHostsPerMember) return refuse('too many computers registered for this account')
       if (ws.readyState !== WebSocket.OPEN) return
-      const previous = this.#hosts.get(hostId)
-      if (previous !== undefined) {
-        this.#release(hostId, previous)
-        previous.ws.close(Close.replaced, 'registered again elsewhere')
-      }
-      const registration = { ws, member }
-      this.#hosts.set(hostId, registration)
-      if (member !== undefined) this.#members.set(member, hosts!.add(hostId))
-      // A Host registered by ID Token is a member only while the token lasts; it registers again before then.
-      clearTimeout(this.#deadlines.get(hostId))
-      this.#deadlines.delete(hostId)
-      if (expiresAt !== undefined) this.#deadlines.set(hostId, setTimeout(() => this.#expire(hostId), Math.min(expiresAt * 1000 - Date.now(), 2 ** 31 - 1)))
+      this.#hosts.get(hostId)?.close(Close.replaced, 'registered again elsewhere')
+      this.#hosts.set(hostId, ws)
       // Hosts probe the control socket because their WebSocket cannot see protocol pings.
       ws.on('message', (data, isBinary) => control(data, isBinary)?.t === 'ping' ? send(ws, { t: 'pong' }) : ws.close(Close.protocolError, 'unexpected message'))
       ws.on('close', () => {
-        if (this.#hosts.get(hostId) !== registration) return
+        if (this.#hosts.get(hostId) !== ws) return
         this.#hosts.delete(hostId)
-        this.#release(hostId, registration)
         for (const waiting of this.#waiting.values()) if (waiting.hostId === hostId) waiting.device.close(Close.hostOffline, 'host offline')
       })
       send(ws, { t: 'registered' })
     })
   }
 
-  /** Who a registration's credential admits; undefined when it admits no one. Throws only {@link IssuerUnavailable}. */
-  async #admit(message: ControlMessage): Promise<Admission | undefined> {
-    const { accessKey, idToken } = message
-    if (typeof accessKey === 'string' && idToken === undefined) return this.#allowed(accessKey) ? {} : undefined
-    if (typeof idToken !== 'string' || accessKey !== undefined || this.#options.idTokens === undefined) return undefined
-    try {
-      const { subject, expiresAt } = await this.#options.idTokens.verify(idToken)
-      return { member: subject, expiresAt }
-    } catch (error) {
-      if (error instanceof IssuerUnavailable) throw error
-      return undefined
-    }
-  }
-
-  /** The Host's credential ran out: end its registration and every connection paired under it. */
-  #expire(hostId: string): void {
-    this.#deadlines.delete(hostId)
-    this.#hosts.get(hostId)?.ws.close(Close.timeout, 'credential expired')
-    for (const ws of this.#pairs.get(hostId) ?? []) ws.close(Close.timeout, 'credential expired')
-  }
-
-  #release(hostId: string, { member }: Registration): void {
-    if (member === undefined) return
-    const hosts = this.#members.get(member)!
-    hosts.delete(hostId)
-    if (hosts.size === 0) this.#members.delete(member)
-  }
-
   #device(ws: WebSocket, hostId: string): void {
-    const host = this.#hosts.get(hostId)?.ws
-    if (host === undefined) return ws.close(Close.hostOffline, 'host offline')
+    const host = this.#hosts.get(hostId)
+    if (host?.readyState !== WebSocket.OPEN) return ws.close(Close.hostOffline, 'host offline')
     const count = this.#connections.get(hostId) ?? 0
     if (count >= this.#options.maxConnectionsPerHost || !this.#connects.take(hostId)) return ws.close(Close.overLimit, 'too many connections')
     this.#connections.set(hostId, count + 1)
@@ -241,15 +177,6 @@ export class Relay {
       waiting.device.off('message', early)
       pipe(waiting.device, ws)
       pipe(ws, waiting.device)
-      const pairs = this.#pairs.get(waiting.hostId) ?? new Set<WebSocket>()
-      this.#pairs.set(waiting.hostId, pairs)
-      for (const end of [waiting.device, ws]) {
-        pairs.add(end)
-        end.on('close', () => {
-          pairs.delete(end)
-          if (pairs.size === 0 && this.#pairs.get(waiting.hostId) === pairs) this.#pairs.delete(waiting.hostId)
-        })
-      }
       send(waiting.device, { t: 'open' })
     })
   }

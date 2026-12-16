@@ -15,7 +15,7 @@ const base = new URL(document.baseURI)
 /** DSH's marker for a stream that failed remotely or lost its carrier. */
 function streamFailure(error: unknown): Error {
   // The error comes from the loader's realm, where `instanceof` against this realm's classes is false.
-  const { name, code, message, details } = error as { name?: string; code?: string; message?: string; details?: object }
+  const { name, code, message, details } = (error ?? {}) as { name?: string; code?: string; message?: string; details?: object }
   const remote = name === 'TunnelStreamError'
   return Object.assign(new Error(message ?? 'remote stream failed'), {
     dshRemoteStreamFailure: remote ? { kind: 'remote', code, details: structuredClone(details) } : { kind: 'carrier' },
@@ -55,12 +55,15 @@ function dispositionName(header: string): string | undefined {
 }
 
 if (tunnel !== undefined) {
-  // The client plugin fits DSH's interface to a phone only on remote devices.
+  // Preserve the protocol marker so device management stays local to the desktop.
   document.documentElement.setAttribute('data-eduwork-remote', '')
   Object.assign(globalThis, {
     __DSH_TRANSPORT__: {
       async fetch(input: string | URL, init: RequestInit): Promise<Response> {
         const url = new URL(input, base)
+        if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname) || url.username || url.password) {
+          throw new TypeError('outside the remote application')
+        }
         const request: BridgeRequest = {
           method: init.method ?? 'GET',
           url: `/${url.pathname.slice(base.pathname.length)}${url.search}`,

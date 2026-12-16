@@ -32,7 +32,9 @@ test('a relay address becomes the base URL every part uses', () => {
     ['https://example.edu/eduwork-remote/', 'https://example.edu/eduwork-remote/'],
     ['http://127.0.0.1:8787', 'http://127.0.0.1:8787/'],
   ]) assert.equal(relayBase(address!), base, address)
-  for (const address of ['', 'remote.example.edu', 'ftp://example.edu/', 'https://user:secret@example.edu/', 'https://example.edu/?key=x', 'https://example.edu/#x']) {
+  for (const address of ['', 'remote.example.edu', 'ftp://example.edu/', 'https://user:secret@example.edu/', 'https://example.edu/?key=x', 'https://example.edu/#x',
+    'http://example.org/', 'http://127.0.0.1.example.org', 'https://relay.example.org//a', 'https://relay.example.org/a/../b',
+    'https://relay.example.org/%20', 'https://relay.example.org/one;two', 'https://example.org:0/', 'https://example.org/#', 'https://example.org/?']) {
     assert.equal(relayBase(address), undefined, address)
   }
 })

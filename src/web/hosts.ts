@@ -15,7 +15,7 @@ export interface PairedHost {
 
 const STORE = 'hosts'
 /** One database per relay, so that relays below different paths of one domain each list only their own computers. */
-const DATABASE = `eduwork-remote ${new URL(document.baseURI).pathname}`
+const DATABASE = `dsh-selfhost-v1 ${new URL(document.baseURI).pathname}`
 
 function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -30,9 +30,11 @@ async function run<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStor
   const db = await database()
   try {
     return await new Promise<T>((resolve, reject) => {
-      const request = operation(db.transaction(STORE, mode).objectStore(STORE))
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = () => reject(request.error)
+      const tx = db.transaction(STORE, mode)
+      const request = operation(tx.objectStore(STORE))
+      // A successful put can still be rolled back before the transaction commits.
+      tx.oncomplete = () => resolve(request.result)
+      tx.onabort = () => reject(tx.error)
     })
   } finally {
     db.close()

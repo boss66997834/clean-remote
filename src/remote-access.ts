@@ -18,10 +18,10 @@ import { RelayLink, type Admission, type LinkState } from './relay-link/link.ts'
 export interface RemoteAccessOptions {
   readonly adapter: HostAdapter
   readonly store: HostStore
-  /** The relay's public address, e.g. `https://remote.example.edu` or `https://example.edu/eduwork-remote/`. */
+  /** The operator's relay, e.g. `https://relay.example.org/remote/`. */
   readonly relay: string
-  /** What admits this Host to the relay, asked before every registration; undefined when only the owner can renew it. */
-  credential(): Promise<Admission | undefined>
+  /** What admits this Host to the relay, asked before every registration. */
+  credential(): Promise<Admission>
   /** Shown to devices while pairing and once connected. */
   readonly hostName: string
   readonly warn: (message: string) => void
@@ -56,7 +56,7 @@ export class RemoteAccess {
   constructor(options: RemoteAccessOptions) {
     this.#options = options
     const relay = relayBase(options.relay)
-    if (relay === undefined) throw new Error(`not a relay address: ${options.relay}`)
+    if (relay === undefined) throw new Error('Invalid relay address')
     this.#relay = relay
     this.#pairing = new Pairing(options.store, () => this.#changed(), options.pairing)
     this.#connections = new Connections(compressPages(options.adapter), options.warn)
@@ -64,7 +64,7 @@ export class RemoteAccess {
       relay,
       credential: () => options.credential(),
       identity: options.store.identity,
-      accept: socket => void this.#serve(socket).catch(error => options.warn(String(error))),
+      accept: socket => void this.#serve(socket).catch(() => options.warn('Device connection ended unexpectedly')),
       onState: state => {
         // The settings page says what to do; why stays in the log.
         if (state.state === 'offline' || state.state === 'refused') options.warn(`relay ${state.state}: ${state.reason}`)
@@ -75,6 +75,13 @@ export class RemoteAccess {
   }
 
   start(): void {
+    this.#link.start()
+  }
+
+  /** Do not discard an active device or a pending approval while reconnecting. */
+  retryRegistration(): void {
+    if (this.#stopped || this.#state.state === 'online' || this.#state.state === 'connecting') return
+    this.#link.stop()
     this.#link.start()
   }
 
@@ -135,8 +142,9 @@ export class RemoteAccess {
     channel.signal.addEventListener('abort', () => this.#channels.delete(channel), { once: true })
     try {
       const device = await this.#pairing.admit(channel, this.#options.hostName)
-      if (device === undefined) return
-      this.#options.store.seen(device.key, new Date().toISOString()).catch(error => this.#options.warn(String(error)))
+      if (device === undefined || channel.signal.aborted) return
+      if (this.#stopped || !this.#options.store.device(device.key)) return channel.close(Close.forbidden, 'unavailable')
+      this.#options.store.seen(device.key, new Date().toISOString()).catch(() => this.#options.warn('Could not persist device activity'))
       const served = this.#connections.serve(channel, device.key)
       this.#changed()
       await served

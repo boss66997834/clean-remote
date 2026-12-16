@@ -16,50 +16,44 @@ const FILES: Readonly<Record<string, string>> = {
   'preamble.js': 'text/javascript; charset=utf-8',
   'manifest.webmanifest': 'application/manifest+json',
   'icon.svg': 'image/svg+xml',
-  'icon.png': 'image/png',
-}
-
-const KEYWORD = /^'?(self|none)'?$/
-const ORIGIN = /^https?:\/\/(\*\.)?[a-z\d.-]+(:\d+)?\/?$/i
-
-/**
- * The CSP `frame-ancestors` sources from `RELAY_FRAME_ANCESTORS`: `'none'`, or
- * `'self'` and origins such as `https://example.edu`, separated by spaces.
- * The keywords may lack their quotes, which env files strip. Undefined for
- * anything else.
- */
-export function frameAncestors(value: string): string | undefined {
-  const sources = value.trim().split(/\s+/).map(source => source.replace(KEYWORD, "'$1'").replace(/\/$/, ''))
-  if (sources.includes("'none'")) return sources.length === 1 ? "'none'" : undefined
-  return sources.every(source => source === "'self'" || ORIGIN.test(source)) ? sources.join(' ') : undefined
+  'licenses.txt': 'text/plain; charset=utf-8',
 }
 
 /**
  * @param dir - the built web client.
  * @param url - the relay's base URL, as `relayBase` gives it; the loader page may only connect back to it.
- * @param ancestors - the pages that may embed the loader page, as {@link frameAncestors} gives them; none by default.
  */
-export function webClient(dir: string, url: string, ancestors = "'none'"): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
-  const { origin, pathname: base } = new URL(url)
+export function webClient(dir: string, url: string): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
+  const { pathname: base } = new URL(url)
   const page = [
     // The crypto library compiles small WebAssembly hash functions; nothing evaluates JavaScript.
     // WebKit loads a download saved from a Blob (see web/preamble.ts) as a frame.
     "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", `connect-src 'self' ${url.replace(/^http/, 'ws')}`, "img-src 'self' data:", "frame-src 'self' blob:",
-    "base-uri 'self'", "form-action 'none'", `frame-ancestors ${ancestors}`,
+    "base-uri 'self'", "form-action 'none'", "frame-ancestors 'none'",
   ].join('; ')
   const notFound = (response: ServerResponse): void => void response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('not found')
   return async (request, response) => {
-    const { pathname, search } = new URL(request.url ?? '/', origin)
+    // Compare the raw path to the allowlist: do not resolve authorities or normalize dot segments.
+    const target = request.url ?? ''
+    if (!target.startsWith('/') || (request.method !== 'GET' && request.method !== 'HEAD')) return notFound(response)
+    const pathname = target.split('?', 1)[0]!
     // The base without its final slash, as people type it.
-    if (`${pathname}/` === base) return void response.writeHead(301, { location: base + search }).end()
-    if (!pathname.startsWith(base) || (request.method !== 'GET' && request.method !== 'HEAD')) return notFound(response)
+    if (`${pathname}/` === base) return void response.writeHead(301, { location: base + target.slice(pathname.length) }).end()
+    if (!pathname.startsWith(base)) return notFound(response)
     const path = pathname.slice(base.length)
     if (path === 'healthz') return void response.writeHead(200, { 'content-type': 'text/plain' }).end('ok')
     const isPage = path === '' || parseHostPath(path)?.rest === ''
     const name = isPage ? 'index.html' : path
-    const type = isPage ? 'text/html; charset=utf-8' : FILES[name]
+    const type = isPage ? 'text/html; charset=utf-8' : Object.hasOwn(FILES, name) ? FILES[name] : undefined
     if (type === undefined) return notFound(response)
-    const file = await readFile(join(dir, name))
+    let file: Buffer
+    try {
+      file = await readFile(join(dir, name))
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') return notFound(response)
+      return void response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }).end('asset unavailable')
+    }
     const body = isPage ? Buffer.from(file.toString().replace('<head>', `<head>\n<base href="${base}">`)) : file
     response.writeHead(200, {
       'content-type': type,
@@ -68,7 +62,7 @@ export function webClient(dir: string, url: string, ancestors = "'none'"): (requ
       'cache-control': name.startsWith('icon.') ? 'public, max-age=86400' : 'no-cache',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
-      ...isPage && { 'content-security-policy': page },
+      ...isPage && { 'content-security-policy': page, 'x-frame-options': 'DENY' },
     }).end(request.method === 'HEAD' ? undefined : body)
   }
 }

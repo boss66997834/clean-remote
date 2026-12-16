@@ -2,11 +2,10 @@
  * Relay protocol. Control messages are JSON text frames; once a device socket
  * and a Host socket are paired, the relay forwards binary messages verbatim
  * and never sees plaintext. Paths are below the relay's base URL, which may
- * have a path of its own (`https://example.edu/eduwork-remote/`).
+ * have a path of its own (`https://relay.example.org/remote/`).
  *
  *   Host   → v1/host             relay: challenge; Host: register; relay: registered, then one `connect` per device;
- *                                 the Host may send `ping` at any time and the relay answers `pong`; a registration
- *                                 by ID Token ends when the token expires, so the Host registers again before then
+ *                                 the Host may send `ping` at any time and the relay answers `pong`
  *   Host   → v1/host/accept      Host: accept { id } as the first frame, then the paired byte pipe
  *   Device → v1/connect/<hostId> relay: open once the Host accepted, then the paired byte pipe
  *
@@ -19,18 +18,20 @@ import { PROTOCOL } from './constants.ts'
 export const RELAY_PATHS = { host: 'v1/host', accept: 'v1/host/accept', connect: 'v1/connect/' } as const
 
 /**
- * A relay's base URL as Hosts sign it and devices load it: http(s), no
- * credentials, query or fragment, its path ending in `/`. Undefined for
- * anything else.
+ * The relay address is signed, embedded as a base path and used in CSP.
+ * Reject ambiguous spellings before URL normalization. HTTP is for loopback tests only.
  */
 export function relayBase(address: string): string | undefined {
+  if (typeof address !== 'string' || address.length > 2048 || /[\s\u0000-\u001f\u007f]/.test(address)) return undefined
+  if (!/^https?:\/\/[^\/\\\s@?#%,;]+(?:\/[A-Za-z0-9._~-]+)*\/?$/i.test(address) || /\/\.{1,2}(?:\/|$)/.test(address)) return undefined
   let url: URL
   try {
     url = new URL(address)
   } catch {
     return undefined
   }
-  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.search || url.hash) return undefined
+  if (url.protocol === 'http:' && !['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)) return undefined
+  if (url.username || url.password || url.search || url.hash || url.port === '0') return undefined
   return url.origin + url.pathname.replace(/\/?$/, '/')
 }
 
@@ -42,12 +43,8 @@ export type RelayToHost =
   /** A device is waiting; open {@link RELAY_PATHS.accept} and send `accept` with this id within the accept deadline. */
   | { readonly t: 'connect'; readonly id: string }
   | { readonly t: 'pong' }
-/**
- * What admits a Host to the relay, never who may reach it: an access key the
- * operator issued, or an ID Token from the sign-in of an organization the
- * operator admits.
- */
-export type RelayCredential = { readonly accessKey: string } | { readonly idToken: string }
+/** Relay admission is separate from device pairing. */
+export type RelayCredential = { readonly accessKey: string }
 export type Register = {
   readonly t: 'register'
   /** End-to-end protocol the Host speaks; the relay refuses versions its web client does not. */

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Self-hosted remote",
+    "description": "Continue DSH sessions from a paired browser through your own relay. Off by default. Configure a relay address and access key, then confirm each trusted device on this computer."
+  }
+}

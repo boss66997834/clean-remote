@@ -1,3 +1,14 @@
 node_modules/
 lib/
 *.tgz
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.dsh/
+coverage/
+artifacts/
+state.json
+*.log
+.DS_Store

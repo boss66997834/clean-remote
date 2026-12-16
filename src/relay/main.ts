@@ -1,61 +1,51 @@
-/**
- * Run the relay with its web client. TLS belongs to a reverse proxy in front;
- * the relay listens on loopback by default.
- *
- *   RELAY_URL=https://remote.example.edu RELAY_ACCESS_KEYS=key1,key2 eduwork-remote-relay
- *
- * RELAY_URL               public address of the relay (required), with a path when it shares a domain,
- *                         e.g. https://example.edu/eduwork-remote/; a reverse proxy passes the path on unchanged
- * RELAY_ACCESS_KEYS       comma-separated access keys issued to Host owners
- * RELAY_OIDC_ISSUER       admit Hosts signed in to this OpenID Connect issuer, by their ID Token
- * RELAY_OIDC_CLIENT_IDS   comma-separated client IDs of the applications whose sign-in counts
- *                         (at least the keys, or the issuer with its client IDs, is required)
- * RELAY_CLIENT_IP_HEADER  header in which the reverse proxy passes the client's address, e.g. x-real-ip
- * RELAY_FRAME_ANCESTORS   pages that may embed the relay's page in a frame: 'self', or origins such as
- *                         https://example.edu, separated by spaces (default 'none': no page may)
- * HOST, PORT              listening address (default 127.0.0.1:8787)
- *
- * `<RELAY_URL>healthz` answers `ok` for monitoring.
- */
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
-import { relayBase } from '../protocol/relay.ts'
-import { IdTokens } from './id-token.ts'
+import { ConfigurationError, relayConfig } from './config.ts'
 import { Relay } from './relay.ts'
-import { frameAncestors, webClient } from './web.ts'
+import { webClient } from './web.ts'
 
-const list = (value = ''): string[] => value.split(',').map(item => item.trim()).filter(Boolean)
-const url = relayBase(process.env.RELAY_URL ?? '')
-const accessKeys = list(process.env.RELAY_ACCESS_KEYS)
-const issuer = process.env.RELAY_OIDC_ISSUER ?? ''
-const clientIds = list(process.env.RELAY_OIDC_CLIENT_IDS)
-const header = process.env.RELAY_CLIENT_IP_HEADER?.toLowerCase()
-const ancestors = frameAncestors(process.env.RELAY_FRAME_ANCESTORS || 'none')
-if (url === undefined || (accessKeys.length === 0 && issuer === '') || (issuer === '') !== (clientIds.length === 0)) {
-  console.error('Set RELAY_URL (e.g. https://remote.example.edu), and RELAY_ACCESS_KEYS or RELAY_OIDC_ISSUER with RELAY_OIDC_CLIENT_IDS.')
-  process.exit(2)
-}
-if (ancestors === undefined) {
-  console.error("RELAY_FRAME_ANCESTORS takes 'self' or origins such as https://example.edu, separated by spaces, or 'none'.")
-  process.exit(2)
+if (process.argv.includes('--help')) {
+  console.log(`Self-hosted remote — dsh-selfhost-relay
+RELAY_URL               Required HTTPS or loopback HTTP base URL, including any path prefix.
+RELAY_ACCESS_KEYS       Required comma-separated random keys (32+ printable ASCII characters each, no spaces).
+HOST, PORT              HTTP listener (default 127.0.0.1:8787). Terminate TLS at a reverse proxy.
+RELAY_CLIENT_IP_HEADER  Optional single-IP header overwritten by a trusted loopback proxy, e.g. X-Real-IP.
+Forward the path unchanged, including WebSocket upgrades. GET <base>/healthz returns ok.`)
+  process.exit(0)
 }
 
-const relay = new Relay({
-  url,
-  accessKeys,
-  ...issuer !== '' && { idTokens: new IdTokens({ issuer, clientIds }) },
-  ...header !== undefined && { address: request => String(request.headers[header] ?? '') },
-})
-const web = webClient(fileURLToPath(new URL('./web/', import.meta.url)), url, ancestors)
+let config: ReturnType<typeof relayConfig>
+try {
+  config = relayConfig(process.env)
+} catch (error) {
+  if (!(error instanceof ConfigurationError)) throw error
+  console.error(`dsh-selfhost-relay: ${error.message}`)
+  process.exit(2)
+}
+
+const relay = new Relay(config.relay)
+const web = webClient(fileURLToPath(new URL('./web/', import.meta.url)), config.relay.url)
 const server = createServer((request, response) => {
-  web(request, response).catch(error => {
-    console.error(error)
-    response.writeHead(500).end()
+  web(request, response).catch(() => {
+    if (response.headersSent) response.destroy()
+    else response.writeHead(500).end()
   })
 })
-server.on('upgrade', (request, socket, head) => relay.upgrade(request, socket, head) || socket.destroy())
-server.listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? '127.0.0.1', () => {
-  console.log(`relay for ${url} listening on ${JSON.stringify(server.address())}`)
+server.on('upgrade', (request, socket, head) => {
+  try {
+    if (!relay.upgrade(request, socket, head)) socket.destroy()
+  } catch {
+    socket.destroy()
+  }
+})
+server.on('error', (error: NodeJS.ErrnoException) => {
+  console.error(`dsh-selfhost-relay: HTTP server failed (${error.code ?? 'unknown error'})`)
+  relay.close()
+  server.close()
+  process.exitCode = 1
+})
+server.listen(config.port, config.host, () => {
+  console.log(`Self-hosted remote: ${config.relay.url} listening on ${JSON.stringify(server.address())}`)
 })
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

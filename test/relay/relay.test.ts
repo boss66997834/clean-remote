@@ -6,7 +6,6 @@ import { WebSocket } from 'ws'
 import { PROTOCOL } from '../../src/protocol/constants.ts'
 import { Close } from '../../src/protocol/close-codes.ts'
 import { hostIdOf, RELAY_PATHS, signRegistration } from '../../src/protocol/relay.ts'
-import { IssuerUnavailable } from '../../src/relay/id-token.ts'
 import { Relay, type RelayOptions } from '../../src/relay/relay.ts'
 
 // A relay sharing its domain, below a path of its own.
@@ -14,7 +13,7 @@ const RELAY = 'https://relay.test/remote/'
 const KEY = 'operator-issued-key'
 
 async function startRelay(options: Partial<RelayOptions> = {}) {
-  const relay = new Relay({ url: RELAY, accessKeys: [KEY], timeoutMs: 300, address: request => String(request.headers['x-real-ip']), ...options })
+  const relay = new Relay({ url: RELAY, accessKeys: [KEY], timeoutMs: 300, ...options })
   const server = createServer((_request, response) => response.writeHead(404).end())
   server.on('upgrade', (request, socket, head) => relay.upgrade(request, socket, head) || socket.destroy())
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -103,10 +102,13 @@ test('registration needs an issued key and a fresh signature for this relay and 
   const other = await identity()
   const otherRelay = await signRegistration(host.privateKey, 'https://elsewhere.test', 'nonce')
   const cases: [string, (message: Record<string, unknown>) => void, number][] = [
+    ['missing key', m => { delete m.accessKey }, Close.unauthorized],
+    ['empty key', m => { m.accessKey = '' }, Close.unauthorized],
+    ['non-string key', m => { m.accessKey = [KEY] }, Close.unauthorized],
     ['unknown key', m => { m.accessKey = 'guess' }, Close.unauthorized],
     ['signature for another relay', m => { m.sig = otherRelay }, Close.unauthorized],
     ['claims another Host id', m => { m.hostId = other.hostId }, Close.unauthorized],
-    ['other protocol', m => { m.protocol = 'eduwork-remote/2' }, Close.upgradeRequired],
+    ['other protocol', m => { m.protocol = `${PROTOCOL}-unsupported` }, Close.upgradeRequired],
     ['not a register message', m => { m.t = 'hello' }, Close.protocolError],
   ]
   for (const [name, change, code] of cases) assert.equal(await (await register(base, host, change)).code(), code, name)
@@ -207,57 +209,33 @@ test('a socket that stops answering pings is dropped', async () => {
   stop()
 })
 
-/** Stands in for an issuer: `member:<subject>:<exp>` is valid, `down` finds the issuer unreachable. */
-const issuer = {
-  verify: async (token: string) => {
-    const [kind, subject, exp] = token.split(':')
-    if (kind === 'down') throw new IssuerUnavailable('issuer unreachable')
-    if (kind !== 'member') throw new Error('invalid')
-    return { subject: subject!, expiresAt: Number(exp) }
-  },
-}
-const idToken = (subject: string, seconds = 3600) => (m: Record<string, unknown>) => {
-  delete m.accessKey
-  m.idToken = `member:${subject}:${Math.floor(Date.now() / 1000) + seconds}`
-}
-
-test('members register by ID Token, a few Hosts each, for as long as the token lasts', async () => {
-  const { base, stop } = await startRelay({ idTokens: issuer, maxHostsPerMember: 2 })
-  const [a, b, c, d] = [await identity(), await identity(), await identity(), await identity()]
-  const first = await register(base, a, idToken('alice'))
-  assert.deepEqual(await first.json(), { t: 'registered' })
-  const brief = await register(base, b, idToken('alice', 1))
-  assert.deepEqual(await brief.json(), { t: 'registered' })
-  assert.equal(await (await register(base, c, idToken('alice'))).code(), Close.unauthorized, 'a third Host of the same member')
-  assert.deepEqual(await (await register(base, c, idToken('bob'))).json(), { t: 'registered' })
-  // The same Host registering again counts once.
-  const again = await register(base, a, idToken('alice'))
-  assert.deepEqual(await again.json(), { t: 'registered' })
-  assert.equal(await first.code(), Close.replaced)
-  await pair(base, again, a.hostId)
-  // b's token lasts a second: the relay ends that registration, which makes room for another of alice's Hosts.
-  assert.equal(await brief.code(), Close.timeout)
-  assert.deepEqual(await (await register(base, d, idToken('alice'))).json(), { t: 'registered' })
-  stop()
+test('a relay requires non-empty keys and accepts each issued key', async t => {
+  for (const accessKeys of [[], [''], [KEY, '  ']]) assert.throws(() => new Relay({ url: RELAY, accessKeys }), TypeError)
+  const accessKeys = [KEY, 'second-test-key']
+  const { base, stop } = await startRelay({ accessKeys })
+  t.after(stop)
+  for (const key of accessKeys) {
+    const peer = await register(base, await identity(), m => { m.accessKey = key })
+    assert.deepEqual(await peer.json(), { t: 'registered' })
+  }
 })
 
-test('refused registrations make an address wait; an unreachable issuer is not a refusal', async () => {
-  const keysOnly = await startRelay()
+test('refused registrations make only their address wait', async t => {
+  const { base, stop } = await startRelay({ refusalsPerMinute: 2, address: req => String(req.headers['x-real-ip']) })
+  t.after(stop)
   const host = await identity()
-  assert.equal(await (await register(keysOnly.base, host, idToken('alice'))).code(), Close.unauthorized, 'a relay that admits no organization')
-  keysOnly.stop()
-
-  const { base, stop } = await startRelay({ idTokens: issuer, refusalsPerMinute: 2 })
-  const token = (value: string) => (m: Record<string, unknown>) => {
-    delete m.accessKey
-    m.idToken = value
-  }
-  assert.equal(await (await register(base, host, token('down'))).code(), Close.unavailable)
-  assert.equal(await (await register(base, host, m => { m.idToken = 'member:alice:9999999999' })).code(), Close.unauthorized, 'both credentials')
-  assert.equal(await (await register(base, host, token('forged'))).code(), Close.unauthorized, 'an invalid token')
+  assert.equal(await (await register(base, host, m => { m.accessKey = 'bad-key' })).code(), Close.unauthorized)
+  assert.equal(await (await register(base, host, m => { m.sig = 'invalid-signature' })).code(), Close.unauthorized)
   assert.equal(await (await register(base, host)).code(), Close.overLimit, 'even a valid key waits')
   assert.deepEqual(await (await register(base, host, undefined, '192.0.2.9')).json(), { t: 'registered' }, 'another address')
-  stop()
+})
+
+test('unconfigured forwarded headers cannot bypass registration limits', async t => {
+  const { base, stop } = await startRelay({ refusalsPerMinute: 1 })
+  t.after(stop)
+  const host = await identity()
+  assert.equal(await (await register(base, host, m => { delete m.accessKey })).code(), Close.unauthorized)
+  assert.equal(await (await register(base, host, undefined, '192.0.2.9')).code(), Close.overLimit)
 })
 
 test('a Host is asked to accept only so many connections a minute', async () => {
@@ -306,42 +284,21 @@ test('a connection that goes before registering or accepting leaves no timer beh
   stop()
 })
 
-test('connections end with the credential that admitted their Host, unless it registered again in time', async () => {
-  const { base, stop } = await startRelay({ idTokens: issuer })
-  const [lapsing, renewed, dropped] = [await identity(), await identity(), await identity()]
-  const pairs = []
-  for (const host of [lapsing, renewed, dropped]) {
-    const control = await register(base, host, idToken(host.hostId, 1))
-    await control.json()
-    pairs.push({ control, ...await pair(base, control, host.hostId) })
-  }
-  // One Host registers again with a later token before the first runs out; another loses its control
-  // socket, as on a brief network loss, and registers again with a fresh token.
-  await (await register(base, renewed, idToken(renewed.hostId))).json()
-  pairs[2]!.control.socket.terminate()
-  await (await register(base, dropped, idToken(dropped.hostId))).json()
-
-  assert.equal(await pairs[0]!.device.code(), Close.timeout, 'a lapsed credential ends its connections')
-  assert.equal(await pairs[0]!.host.code(), Close.timeout)
-  for (const { device, host } of pairs.slice(1)) {
-    device.send(Uint8Array.of(7))
-    assert.deepEqual(await host.next(), Buffer.from([7]), 'a renewed credential keeps them')
-  }
-  stop()
-})
-
-test('a connection outlives a lost control socket only as long as the credential', async () => {
-  const { base, stop } = await startRelay({ idTokens: issuer })
+test('established pairs outlive control loss and still propagate revocation', async t => {
+  const { base, stop } = await startRelay()
+  t.after(stop)
   const host = await identity()
-  const control = await register(base, host, idToken('alice', 2))
+  const control = await register(base, host)
   await control.json()
   const { device, host: end } = await pair(base, control, host.hostId)
+  const waiting = new Peer(base + RELAY_PATHS.connect + host.hostId)
+  await control.json()
   control.socket.terminate()
-  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.equal(await waiting.code(), Close.hostOffline)
   device.send(Uint8Array.of(1))
   assert.deepEqual(await end.next(), Buffer.from([1]), 'still open after the control socket is gone')
-  assert.equal(await device.code(), Close.timeout)
-  stop()
+  end.socket.close(Close.forbidden, 'revoked')
+  assert.deepEqual(await device.closed, { code: Close.forbidden, reason: 'revoked' })
 })
 
 test('endpoints are only below the relay\'s path', async () => {
@@ -350,5 +307,9 @@ test('endpoints are only below the relay\'s path', async () => {
   for (const path of [RELAY_PATHS.host, RELAY_PATHS.connect + 'x', 'other/' + RELAY_PATHS.host]) {
     assert.equal(await new Peer(root + path).code(), 1006, path)
   }
+  const foreign = new Peer(base + RELAY_PATHS.host, { headers: { origin: 'https://elsewhere.test' } })
+  assert.equal(await foreign.code(), 1006)
+  const local = new Peer(base + RELAY_PATHS.host, { headers: { origin: new URL(RELAY).origin } })
+  assert.equal((await local.json()).t, 'challenge')
   stop()
 })

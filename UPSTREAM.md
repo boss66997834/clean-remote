@@ -1,0 +1,24 @@
+# 取用记录与维护边界
+
+本仓库只提取一个历史模块。原仓库的其他目录和后续提交没有成为本仓库的 Git 历史；日常构建不需要上游仓库、子模块或 GitHub 账号。
+
+| 证据 | 标识 |
+| --- | --- |
+| 固定来源 | [ECNU/EduWork：packages/dsh-remote-access](https://github.com/ECNU/EduWork/tree/a43a4d424c9d25668589dfe94a3871318ce299ff/packages/dsh-remote-access)，提交 `a43a4d424c9d25668589dfe94a3871318ce299ff` |
+| 包名及许可 | [@eduwork/dsh-remote-access 0.1.2](https://github.com/ECNU/EduWork/blob/a43a4d424c9d25668589dfe94a3871318ce299ff/packages/dsh-remote-access/package.json)；[原始 MIT 全文](https://github.com/ECNU/EduWork/blob/a43a4d424c9d25668589dfe94a3871318ce299ff/packages/dsh-remote-access/LICENSE)，Copyright (c) 2026 East China Normal University |
+| 首次导入 | `ccb575fc03979c6a82918c06254cb759120025ab`。按历史 Git 树逐项核对 82 个文件的路径与 blob，选入 61 个原样文件。`git ls-tree -r ccb575f` 可列出所选文件及 blob；源码快照本身不包含 Git 历史。 |
+| 辅助对照 | [npm 0.1.2](https://registry.npmjs.org/@eduwork%2fdsh-remote-access/0.1.2) 压缩包 SHA-256 `770e97a4dcce9b24b87d6a053fc5483b019089dd437fdf60709318fd1a3041f3`。它是发布包，不是 Git 模块快照，不能互换哈希。 |
+
+感谢 [JunieXD 的正式实现 #192](https://github.com/ECNU/EduWork/pull/192)、[Paraso42 的原型 #180](https://github.com/ECNU/EduWork/pull/180)及[合作贡献记录 #206](https://github.com/ECNU/EduWork/pull/206)。保留原版权声明和许可，不推断作者间的权利转让关系。
+
+## 取用及修改
+
+首次导入包括宿主、协议、设备、加密隧道、中继和浏览器实现，以及构建入口、依赖锁、部分测试和版权材料。未导入校徽、上游图标、整套工作台、发布脚本或旧版部署文档。独立实现另作提交，变更可用 `git diff ccb575f HEAD` 查看。
+
+沿用 `eduwork-remote/1` 协议域分隔符与 `data-eduwork-remote` 浏览器标记。它们是协议或界面兼容字段，不指向外部服务器。保留 Noise IK、Ed25519 中继挑战签名、P-256 设备证明、加密流量控制等历史设计。改动包括：仅允许显式自建地址和接入密钥、重新实现 DSH 0.3 资源与权限适配、拆分设备身份存储、弱网恢复、设置与引导页、测试、构建和文档。具体见[变更记录](CHANGELOG.md)。
+
+## 后续取用规则
+
+- 我按[许可迁移前的固定父提交](https://github.com/ECNU/EduWork/commit/aa18a06a719653dad71bbfd5f255bd0cf5ba39c0)保留 MIT 许可，未把迁移后的贡献、补丁、脚本、测试或文案直接合入。新代码同样按 MIT 提供。分发须保留 [LICENSE](LICENSE) 及[各依赖的许可](THIRD_PARTY_NOTICES.md)。
+- 如需升级，先记录可复现的行为与官方 DSH 接口，再写本项目的修复和回归测试。不能把上游最新版本直接合入后继续称为历史 MIT 版本。确需取用新贡献，先记录原作者、路径、提交和适用许可，必要时另行取权或保留相应许可。
+- 本包不附带 DSH 本体、操作系统、反向代理或容器镜像。若把它们一起分发，须另查其许可与声明。

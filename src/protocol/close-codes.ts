@@ -7,13 +7,13 @@ export const Close = {
   normal: 1000,
   /** Malformed or unexpected message, failed decryption, oversized frame. */
   protocolError: 4400,
-  /** Relay: unknown access key, invalid ID Token or Host registration signature, or the account's Host limit reached. */
+  /** Relay: unknown access key or invalid Host registration signature. */
   unauthorized: 4401,
   /** Host: the device was rejected or revoked; the reason was sent encrypted first. */
   forbidden: 4403,
   /** Relay: no Host is registered under the requested id. */
   hostOffline: 4404,
-  /** Handshake, accept or heartbeat deadline passed, or the ID Token a Host registered with expired. */
+  /** Handshake, accept or heartbeat deadline passed. */
   timeout: 4408,
   /** Relay: a newer verified registration took over this Host id. */
   replaced: 4409,

@@ -28,7 +28,7 @@ export class Connections {
     const peer = this.#adapter.createPeer()
     try {
       await serveTunnel(channel, remoteHandler(this.#adapter, peer, name => {
-        if (this.#refused.has(name)) return
+        if (this.#refused.size >= 64 || this.#refused.has(name) || !/^[\w$./ -]{1,128}$/.test(name)) return
         this.#refused.add(name)
         this.#warn(`refused ${name} for remote devices`)
       }))

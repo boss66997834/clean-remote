@@ -1,12 +1,5 @@
-/**
- * The loader page. At the relay's base URL it lists the computers this browser
- * is paired with and pairs a new one from an invite link. At `h/<hostId>/` it
- * keeps that computer connected, shows its DSH interface in an iframe and
- * carries the iframe's traffic: RPCs and streams for the preamble, everything
- * else for the Service Worker. The relay names its base URL in the page's
- * `<base>`, so relative URLs here resolve below it.
- */
-import { parsePairingLink, type PairingLink } from '../protocol/auth.ts'
+/** The relay serves this page at its base and h/<hostId>/. Its <base> keeps every link below that mount. */
+import { MAX_DEVICE_NAME, parsePairingLink, type PairingLink } from '../protocol/auth.ts'
 import { ChannelClosed } from '../protocol/channel.ts'
 import { Close } from '../protocol/close-codes.ts'
 import { appPath, hostPath, parseHostPath, type BridgeRequest, type BridgeResponse, type FetchMessage, type RemoteTunnel } from './bridge.ts'
@@ -23,57 +16,82 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEle
 
 const base = new URL(document.baseURI)
 const main = document.querySelector('main')!
-const show = (...children: Child[]): void => main.replaceChildren(h('div', { className: 'card' }, ...children))
+const page = new AbortController()
+const live = h('div', { role: 'status', className: 'sr' })
+const bar = h('div', { id: 'bar', hidden: true })
+const banner = h('div', { id: 'banner', hidden: true, role: 'status' })
+const nav = h('nav', { hidden: true })
+document.body.prepend(nav)
+document.body.append(live, bar, banner)
+document.documentElement.lang = text.lang
+document.title = text.title
+addEventListener('pagehide', () => page.abort(), { once: true })
+// A restored page has already disposed its tunnel. Reload only its GET entry, never a pairing request.
+addEventListener('pageshow', event => { if (event.persisted) location.reload() })
+
 const note = (content: string): HTMLParagraphElement => h('p', { className: 'note', textContent: content })
+const back = (label = text.back): HTMLAnchorElement => h('a', { className: 'button', href: '?list', textContent: label })
+const button = (label: string, action: () => void): HTMLButtonElement => h('button', { type: 'button', textContent: label, onclick: action })
+
+function show(title: string, ...children: Child[]): void {
+  nav.hidden = true
+  banner.hidden = true
+  clearTimeout(startTimer)
+  const heading = h('h1', { textContent: title, tabIndex: -1 })
+  main.replaceChildren(h('div', { className: 'card' },
+    h('header', {}, h('img', { src: 'icon.svg', alt: '', width: 48, height: 48 }), text.title),
+    h('section', {}, heading, ...children),
+    h('footer', {}, note(text.intro), h('a', { href: 'licenses.txt', target: '_blank', rel: 'noopener noreferrer', textContent: text.licenses })),
+  ))
+  heading.focus({ preventScroll: true })
+}
 
 function failure(error: unknown): string {
-  if (error instanceof Refused) return text.refused[error.reason]
+  if (error instanceof Refused) return text.refused[error.reason] ?? text.denied
   if (error instanceof ChannelClosed && error.code === Close.hostOffline) return text.hostOffline
-  console.warn(error)
   return text.connectFailed
+}
+
+function form(submit: () => void, label: string, ...children: Child[]): HTMLFormElement {
+  return h('form', { noValidate: true, onsubmit: event => { event.preventDefault(); submit() } },
+    ...children, h('button', { className: 'primary', type: 'submit', textContent: label }))
 }
 
 // ---- the base URL: paired computers and pairing ----
 
 async function home(): Promise<void> {
-  const link = parsePairingLink(location.hash)
-  if (link !== undefined) {
-    const href = location.href
-    history.replaceState(null, '', base)
-    return showPairing(link, href)
-  }
   const hosts = await pairedHosts()
   if (hosts.length === 1 && !new URLSearchParams(location.search).has('list')) return location.replace(hostPath(hosts[0]!.hostId))
-  const paste = h('input', { type: 'url', placeholder: text.pastePlaceholder, autocomplete: 'off' })
-  const error = note('')
+  const paste = h('input', { type: 'url', placeholder: text.pastePlaceholder, autocomplete: 'off', spellcheck: false, dir: 'ltr' })
+  const error = h('p', { role: 'alert', id: 'link-error' })
+  paste.setAttribute('aria-describedby', error.id)
+  const invalid = (message: string): void => {
+    paste.setAttribute('aria-invalid', 'true')
+    error.textContent = message
+    paste.focus()
+  }
+  paste.oninput = () => { paste.removeAttribute('aria-invalid'); error.textContent = '' }
   const go = (): void => {
-    const url = parseUrl(paste.value.trim())
-    const pasted = url === undefined ? undefined : parsePairingLink(url.hash)
-    if (url === undefined || pasted === undefined) return void (error.textContent = text.badLink)
-    // A link to another relay opens there.
-    if (url.origin + url.pathname !== base.href) return location.assign(url)
-    showPairing(pasted, url.href)
+    let url: URL
+    try { url = new URL(paste.value.trim()) } catch { return invalid(text.badLink) }
+    const link = parsePairingLink(url.hash)
+    if (!link || url.username || url.password || url.search) return invalid(text.badLink)
+    if (url.origin !== base.origin || url.pathname !== base.pathname) return invalid(text.wrongRelay)
+    paste.value = ''
+    showPairing(link, url.href)
   }
-  show(
-    h('h1', { textContent: text.hosts }),
+  const remove = async (host: PairedHost): Promise<void> => {
+    if (!confirm(fill(text.confirmForget, { name: host.name }))) return
+    try { await forgetHost(host.hostId); await home() } catch { show(text.storage, back()) }
+  }
+  show(hosts.length ? text.hosts : text.first,
     hosts.length === 0 ? note(text.noHosts) : h('ul', {}, ...hosts.map(host => h('li', {},
-      h('span', { textContent: host.name }),
-      h('a', { className: 'button primary', href: hostPath(host.hostId), textContent: text.open }),
-      h('button', { textContent: text.forget, onclick: () => void forgetHost(host.hostId).then(home) }),
+      h('strong', { textContent: host.name, dir: 'auto' }),
+      h('a', { className: 'button primary', href: hostPath(host.hostId), textContent: text.open, ariaLabel: `${text.open} ${host.name}` }),
+      h('button', { textContent: text.forget, ariaLabel: `${text.forget} ${host.name}`, onclick: () => void remove(host) }),
     ))),
-    h('label', {}, text.pasteLabel, paste),
-    h('button', { className: 'primary', textContent: text.pasteGo, onclick: go }),
-    error,
+    form(go, text.pasteGo, h('label', {}, text.pasteLabel, paste), error),
   )
-}
-
-/** `URL.parse` is missing from Safari before 18. */
-function parseUrl(value: string): URL | undefined {
-  try {
-    return new URL(value)
-  } catch {
-    return undefined
-  }
 }
 
 const isIos = (): boolean => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1)
@@ -88,85 +106,111 @@ function deviceName(): string {
 }
 
 function showPairing(link: PairingLink, href: string): void {
-  // On iOS the Home Screen app keeps its own storage, so a pairing made in Safari would not carry over to it.
   if (isIos() && !standalone()) {
-    const copy = h('button', { className: 'primary', textContent: text.copyLink })
-    copy.onclick = () => void navigator.clipboard.writeText(href).then(() => (copy.textContent = text.copied))
-    return show(
-      h('h1', { textContent: text.pairTitle }), note(text.iosInstall), copy,
-      h('button', { textContent: text.pairHere, onclick: () => showPairingForm(link) }),
-    )
+    const result = h('p', { role: 'status' })
+    const copy = button(text.copyLink, async () => {
+      try { await navigator.clipboard.writeText(href); result.textContent = text.copied }
+      catch { result.textContent = text.copyFailed }
+    })
+    copy.className = 'primary'
+    return show(text.pairTitle, note(text.iosInstall), copy, result, button(text.pairHere, () => showPairingForm(link)), back(text.cancel))
   }
   showPairingForm(link)
 }
 
 function showPairingForm(link: PairingLink): void {
-  const name = h('input', { value: deviceName(), maxLength: 64 })
+  const name = h('input', { value: deviceName(), maxLength: MAX_DEVICE_NAME, autocomplete: 'off' })
+  const controller = new AbortController()
+  const { signal } = controller
+  const cancel = button(text.cancel, () => { controller.abort(); show(text.cancelled, back()) })
+  let started = false
   const start = async (): Promise<void> => {
+    if (started) return
+    started = true
+    const abort = (): void => controller.abort()
+    page.signal.addEventListener('abort', abort, { once: true })
+    show(text.pairing, cancel)
     try {
-      const host = await pair(link, name.value.trim() || deviceName(), code => show(
-        h('h1', { textContent: text.confirmTitle }),
-        h('p', { className: 'code', textContent: `${code.slice(0, 3)} ${code.slice(3)}` }),
-        note(text.confirmHint),
-      ))
-      await rememberHost(host)
-      show(note(text.paired))
-      location.replace(hostPath(host.hostId))
+      const host = await pair(link, name.value.trim() || deviceName(), code => {
+        show(text.confirmTitle, h('p', { className: 'code', dir: 'ltr', role: 'status' }, `${code.slice(0, 3)} ${code.slice(3)}`), note(text.confirmHint), cancel)
+        live.textContent = `${text.confirmTitle} ${code.split('').join(' ')}`
+      }, signal)
+      if (signal.aborted) return
+      show(text.paired)
+      try { await rememberHost(host) } catch { return show(text.storage, back()) }
+      if (!signal.aborted) location.replace(hostPath(host.hostId))
     } catch (error) {
-      show(note(failure(error)), h('a', { className: 'button', href: '?list', textContent: text.back }))
+      if (!signal.aborted) show(failure(error), back())
+    } finally {
+      live.textContent = ''
+      page.signal.removeEventListener('abort', abort)
     }
   }
-  show(
-    h('h1', { textContent: text.pairTitle }),
-    h('label', {}, text.deviceName, name),
-    note(text.deviceNameHint),
-    note(text.pairOwn),
-    h('button', { className: 'primary', textContent: text.pairGo, onclick: () => void start() }),
-  )
+  show(text.pairTitle, form(() => void start(), text.pairGo, h('label', {}, text.deviceName, name), note(text.deviceNameHint), note(text.pairOwn)), back(text.cancel))
 }
 
-// ---- `h/<hostId>/`: one connected computer ----
+// ---- h/<hostId>/: one tunnel for both the document and its streams ----
 
 async function openHost(hostId: string): Promise<void> {
   const host = await pairedHost(hostId)
-  if (host === undefined) return location.replace('?list')
-  if (!('serviceWorker' in navigator)) return show(note(text.noServiceWorker))
-  document.title = host.name
+  if (!host) return location.replace('?list')
+  const { signal } = page
+  document.title = `${host.name} · ${text.title}`
+  show(fill(text.connecting, { name: host.name }), back(text.cancel))
   const updating = navigator.serviceWorker.controller !== null
-  // Scoped to this relay's computers, so the worker leaves other pages of a shared domain alone.
-  const registration = await navigator.serviceWorker.register('sw.js', { scope: 'h/' })
-  await activated(registration)
-  // A worker replacing the one this page started with may speak a newer bridge; let the user reload when it suits them.
-  if (updating) navigator.serviceWorker.addEventListener('controllerchange', () => banner(text.update, text.reload, () => location.reload()), { once: true })
-
+  try {
+    const registration = await navigator.serviceWorker.register('sw.js', { scope: 'h/' })
+    await activated(registration, signal)
+  } catch {
+    if (!signal.aborted) show(text.startFailed, button(text.reload, () => location.reload()), back())
+    return
+  }
+  if (signal.aborted) return
+  if (updating) navigator.serviceWorker.addEventListener('controllerchange', () => notice(text.update), { once: true, signal })
   const link = new HostLink(host, state => status(host, link, state))
-  installBridge(link)
+  installBridge(link, signal)
+  signal.addEventListener('abort', () => { clearInterval(ticker); clearTimeout(startTimer); link.stop() }, { once: true })
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) link.check() }, { signal })
+  addEventListener('online', () => link.check(), { signal })
   link.start()
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && link.check())
-  addEventListener('online', () => link.check())
 }
 
-/** Wait for this page's own worker to activate; `serviceWorker.ready` may still name an older one. */
-async function activated(registration: ServiceWorkerRegistration): Promise<void> {
+async function activated(registration: ServiceWorkerRegistration, signal: AbortSignal): Promise<void> {
   const worker = registration.installing ?? registration.waiting ?? registration.active
-  if (worker === null || worker.state === 'activated') return
-  await new Promise<void>(resolve => worker.addEventListener('statechange', () => worker.state === 'activated' && resolve()))
+  if (worker === null) throw new Error('no worker')
+  const { promise, resolve, reject } = Promise.withResolvers<void>()
+  const check = (): void => {
+    if (signal.aborted || worker.state === 'redundant') reject(new Error('worker unavailable'))
+    else if (worker.state === 'activated') resolve()
+  }
+  const timer = setTimeout(() => reject(new Error('worker timed out')), 20_000)
+  try {
+    worker.addEventListener('statechange', check)
+    signal.addEventListener('abort', check)
+    check()
+    await promise
+  } finally {
+    clearTimeout(timer)
+    worker.removeEventListener('statechange', check)
+    signal.removeEventListener('abort', check)
+  }
 }
 
-function installBridge(link: HostLink): void {
+function installBridge(link: HostLink, lifetime: AbortSignal): void {
+  const write = /^\/api\/(?:session\/(?:prompt|cancel|create|selectModel|updateQueue)|\$events\/result|userQuestions\/answer|fileUploads\/upload)(?:\?|$)/
   const fetchVia = async (request: BridgeRequest, signal?: AbortSignal | null): Promise<BridgeResponse> => {
     const tunnel = link.tunnel
-    if (tunnel === undefined) return { error: 'not connected to the computer' }
+    if (!tunnel) return { error: 'not connected to the computer' }
     try {
       const response = await tunnel.fetch({
-        method: request.method,
-        url: request.url,
-        headers: Object.fromEntries(request.headers),
+        method: request.method, url: request.url, headers: Object.fromEntries(request.headers),
         ...request.body !== undefined && { body: new Uint8Array(request.body) },
       }, signal ?? undefined)
+      if (response.headers.get('x-selfhost-policy') === 'local-only') notice(text.limited, false)
       return { status: response.status, headers: [...response.headers], body: await response.arrayBuffer() }
     } catch (error) {
       if (signal?.aborted) throw signal.reason
+      if (!lifetime.aborted && request.method === 'POST' && write.test(request.url)) notice(text.noReceipt, false)
       return { error: String(error) }
     }
   }
@@ -174,47 +218,108 @@ function installBridge(link: HostLink): void {
     fetch: fetchVia,
     async *openStream(endpoint, payload, signal, uplink) {
       const tunnel = link.tunnel
-      if (tunnel === undefined) throw new Error('not connected to the computer')
-      yield* tunnel.openStream(endpoint, payload, signal, uplink)
+      if (!tunnel) throw new Error('not connected to the computer')
+      for await (const item of tunnel.openStream(endpoint, payload, signal, uplink)) {
+        if (endpoint === '$events' && (item as { type?: unknown } | null)?.type === 'ready' && tunnel === link.tunnel) {
+          const frame = main.querySelector('iframe')
+          if (frame) {
+            frame.dataset.ready = 'true'
+            clearTimeout(startTimer)
+            if (banner.dataset.message === text.slowStart) banner.hidden = true
+            const statusLine = nav.querySelector('span')
+            if (statusLine) live.textContent = statusLine.textContent = fill(text.connected, { name: frame.title })
+          }
+        }
+        yield item
+      }
     },
   }
   Object.assign(window, { remoteTunnel })
-  navigator.serviceWorker.addEventListener('message', ({ data, ports }: MessageEvent<FetchMessage>) => {
-    if (data?.kind !== 'fetch') return
-    void fetchVia(data.request).then(reply => ports[0]!.postMessage(reply, 'body' in reply ? [reply.body] : []))
-  })
+  lifetime.addEventListener('abort', () => Reflect.deleteProperty(window, 'remoteTunnel'), { once: true })
+  navigator.serviceWorker.addEventListener('message', ({ data, ports, source, origin }: MessageEvent<FetchMessage>) => {
+    const port = ports[0]
+    if (data?.kind !== 'fetch' || !port || origin !== base.origin || !source || source !== navigator.serviceWorker.controller) return
+    void fetchVia(data.request).then(reply => port.postMessage(reply, 'body' in reply ? [reply.body] : [])).finally(() => port.close())
+  }, { signal: lifetime })
   navigator.serviceWorker.startMessages()
 }
 
-const bar = h('div', { id: 'bar', hidden: true })
-document.body.append(bar)
 let ticker: ReturnType<typeof setInterval> | undefined
-
+let startTimer: ReturnType<typeof setTimeout> | undefined
 function status(host: PairedHost, link: HostLink, state: HostLinkState): void {
   clearInterval(ticker)
-  bar.hidden = state.state === 'connected'
-  if (state.state === 'connecting') bar.replaceChildren(fill(text.connecting, { name: host.name }))
-  if (state.state === 'waiting') {
-    const tick = (): void => bar.replaceChildren(
-      fill(state.offline ? text.waitingOffline : text.waitingLost, { name: host.name, seconds: Math.max(0, Math.ceil((state.retryAt - Date.now()) / 1000)) }),
-      h('button', { textContent: text.retry, onclick: () => link.check() }),
-    )
-    tick()
-    ticker = setInterval(tick, 1000)
+  clearTimeout(startTimer)
+  const frame = main.querySelector('iframe')
+  bar.hidden = true
+  if (state.state === 'unpaired' || state.state === 'denied') {
+    if (state.state === 'unpaired') void forgetHost(host.hostId).catch(() => { live.textContent = text.storage })
+    show(state.state === 'denied' ? text.denied : text.refused[state.reason] ?? text.denied, back())
+    page.abort()
+    return
   }
-  if (state.state === 'connected' && document.querySelector('iframe') === null) {
-    main.replaceChildren(h('iframe', { src: appPath(host.hostId), title: state.host }))
+  if (state.state === 'connected') {
+    const connection = h('span', { textContent: frame?.dataset.ready ? fill(text.connected, { name: state.host }) : text.starting })
+    live.textContent = connection.textContent
+    nav.replaceChildren(connection, back(text.list))
+    nav.hidden = false
+    if (frame && !frame.hasAttribute('data-load-failed')) frame.inert = false
+    else {
+      // Only retry the initial document GET if the preamble never ran. A live
+      // DSH page recovers its own streams and keeps its drafts in place.
+      if (frame) banner.hidden = true
+      const app = h('iframe', { src: appPath(host.hostId), title: state.host })
+      app.onload = () => {
+        if (!app.contentDocument?.documentElement.hasAttribute('data-eduwork-remote')) {
+          app.setAttribute('data-load-failed', '')
+          notice(text.startFailed)
+        }
+        app.onload = null
+      }
+      main.replaceChildren(app)
+    }
+    startTimer = setTimeout(() => {
+      const current = main.querySelector('iframe')
+      if (current && !current.dataset.ready && banner.hidden) notice(text.slowStart)
+    }, 30_000)
+    return
   }
-  if (state.state === 'unpaired') {
-    bar.hidden = true
-    void forgetHost(host.hostId)
-    show(note(text.refused[state.reason]), h('a', { className: 'button', href: '?list', textContent: text.back }))
+  if (frame) frame.inert = true
+  const message = h('span')
+  const tick = (): void => {
+    const value = state.state === 'connecting' ? fill(text.connecting, { name: host.name })
+      : state.state === 'paused' ? (state.offline ? text.hostOffline : text.paused)
+        : fill(state.offline ? text.waitingOffline : text.waitingLost, { name: host.name, seconds: Math.max(0, Math.ceil((state.retryAt - Date.now()) / 1000)) })
+    if (value !== message.textContent) message.textContent = value
   }
+  tick()
+  if (state.state === 'waiting') ticker = setInterval(tick, 1000)
+  live.textContent = message.textContent
+  const controls = [message, ...state.state === 'connecting' ? [] : [button(text.retry, () => link.retry())], back(text.leave)]
+  if (frame) {
+    bar.replaceChildren(...controls)
+    bar.hidden = false
+  } else show(host.name, ...controls)
 }
 
-function banner(message: string, action: string, onAction: () => void): void {
-  document.body.append(h('div', { id: 'banner' }, message, h('button', { textContent: action, onclick: onAction })))
+function notice(message: string, allowReload = true): void {
+  banner.dataset.message = message
+  banner.replaceChildren(message, ...(allowReload ? [button(text.reload, () => location.reload())] : []), button(text.later, () => { banner.hidden = true }))
+  banner.hidden = false
 }
 
-const target = parseHostPath(location.pathname.slice(base.pathname.length))
-void (target !== undefined && target.rest === '' ? openHost(target.hostId) : home()).catch(error => show(note(failure(error))))
+async function boot(): Promise<void> {
+  const href = location.href
+  const hash = location.hash
+  if (hash) history.replaceState(null, '', location.pathname + location.search)
+  if (!isSecureContext || base.origin !== location.origin) return show(text.secure)
+  if (!('serviceWorker' in navigator) || !crypto.subtle || !Promise.withResolvers) return show(text.noServiceWorker)
+  if (!('indexedDB' in window)) return show(text.storage)
+  if (hash) {
+    const link = parsePairingLink(hash)
+    if (!link || location.pathname !== base.pathname || location.search) return show(text.badLink, back())
+    return showPairing(link, href)
+  }
+  const target = parseHostPath(location.pathname.slice(base.pathname.length))
+  return target !== undefined && target.rest === '' ? openHost(target.hostId) : home()
+}
+void boot().catch(() => show(text.storage, back()))

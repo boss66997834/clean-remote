@@ -1,8 +1,8 @@
 /**
  * The Host's persistent remote-access state: its two long-term keys and the
  * devices its owner approved. Devices are known by public key only; nothing a
- * device could reuse elsewhere is stored. One file, written atomically and
- * readable by the owner alone.
+ * device could reuse elsewhere is stored. Replace the file atomically. On
+ * Windows, rely on the ACL of the user's DSH home, not just POSIX mode bits.
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -73,6 +73,9 @@ export class HostStore {
 
   get devices(): readonly Device[] { return this.#state.devices }
 
+  /** Drain outstanding writes before a lifecycle transition. */
+  flush(): Promise<void> { return this.#writing }
+
   device(key: string): Device | undefined {
     return this.#state.devices.find(device => device.key === key)
   }
@@ -91,9 +94,12 @@ export class HostStore {
 
   /** Apply changes in order; each write replaces the whole file. */
   #update(change: (devices: readonly Device[]) => readonly Device[]): Promise<void> {
-    this.#state = { ...this.#state, devices: change(this.#state.devices) }
-    const state = this.#state
-    const write = this.#writing.then(() => persist(this.#path, state))
+    // Do not publish a pairing before the device list has reached disk.
+    const write = this.#writing.then(async () => {
+      const state = { ...this.#state, devices: change(this.#state.devices) }
+      await persist(this.#path, state)
+      this.#state = state
+    })
     this.#writing = write.catch(() => {})
     return write
   }

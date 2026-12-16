@@ -1,7 +1,7 @@
 // The whole Host side without DSH: a real relay on loopback, a Host with a
 // stand-in adapter, and devices speaking the protocol over real WebSockets.
 import assert from 'node:assert/strict'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -38,11 +38,16 @@ function fakeAdapter() {
 }
 
 async function startHost(t: TestContext, relay: string, overrides: Partial<RemoteAccessOptions> = {}) {
-  const store = await HostStore.open(join(await mkdtemp(join(tmpdir(), 'remote-access-')), 'state.json'))
+  const dir = await mkdtemp(join(tmpdir(), 'remote-access-'))
+  const store = await HostStore.open(join(dir, 'state.json'))
   const { adapter, seen } = fakeAdapter()
   const access = new RemoteAccess({ adapter, store, relay, credential: withKey(), hostName: 'Lab PC', warn: () => {}, ...overrides })
   access.start()
-  t.after(() => access.stop())
+  t.after(async () => {
+    access.stop()
+    await store.flush()
+    await rm(dir, { recursive: true, force: true })
+  })
   return { access, seen, store }
 }
 
@@ -60,7 +65,7 @@ async function connectDevice(relay: string, link: PairingLink, key: CryptoKeyPai
 
 test('pair with an invite and the owner\'s approval, work, reconnect, and lose access on revocation', async t => {
   const relay = await startRelay(t)
-  const { access, seen } = await startHost(t, relay)
+  const { access, seen, store: accessStore } = await startHost(t, relay)
   await until(() => access.status().link.state === 'online', 'registration')
   const link = parsePairingLink(new URL(access.createInvite()).hash)!
   const phone = await generateDeviceKey()
@@ -78,11 +83,19 @@ test('pair with an invite and the owner\'s approval, work, reconnect, and lose a
 
   const revoked = Promise.withResolvers<Header>()
   const client = new TunnelClient(first.channel, revoked.resolve)
+  const twin = new RemoteAccess({ adapter: fakeAdapter().adapter, store: accessStore, relay, credential: withKey(), hostName: 'Twin', warn: () => {} })
+  t.after(() => twin.stop())
+  twin.start()
+  await until(() => access.status().link.state === 'replaced', 'control loss')
+  access.retryRegistration()
+  await until(() => access.status().link.state === 'online', 'manual control reconnect')
+  await client.ping()
+  assert.equal(first.channel.signal.aborted, false, 'manual retry never destroys an established channel')
   assert.equal((await client.fetch({ method: 'POST', url: '/api/session/list', body: new TextEncoder().encode('{}') })).status, 200)
   const rpc = async (url: string, body: unknown) => client.fetch({ method: 'POST', url, headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode(JSON.stringify(body)) })
   const refused = await (await rpc('/api/credentials/set', { rpcId: 'x' })).json()
   assert.equal(refused.result.error.code, FORBIDDEN)
-  const acknowledge = { rpcId: 'n', payload: { args: { ns: 'ui-settings-general', ops: [{ op: 'set', path: ['welcomeNoticeVersion'], value: 'v2' }] } } }
+  const acknowledge = { rpcId: 'n', method: 'settings/mutate', payload: { args: { ns: 'ui-settings-general', ops: [{ op: 'set', path: ['welcomeNoticeVersion'], value: 'v2' }] } } }
   assert.equal((await rpc('/api/settings/mutate', acknowledge)).status, 200)
   const theme = { rpcId: 't', payload: { args: { ns: 'ui-settings-general', ops: [{ op: 'set', path: ['theme'], value: 'dark' }] } } }
   assert.equal((await (await rpc('/api/settings/mutate', theme)).json()).result.error.code, FORBIDDEN)
