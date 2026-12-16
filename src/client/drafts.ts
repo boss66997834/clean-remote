@@ -25,5 +25,5 @@ export function invalidWait(fields: WaitFields, key: keyof Timing): boolean {
 
 export type Operation = 'save' | 'test' | 'switch' | 'device' | 'import' | 'waits'
 export function canStart(busy: Operation | undefined, next: Operation, enabled: boolean): boolean {
-  return !busy || (busy === 'test' && enabled && (next === 'switch' || next === 'device'))
+  return !busy || (busy === 'test' && (next === 'device' || (enabled && next === 'switch')))
 }

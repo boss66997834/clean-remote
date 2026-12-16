@@ -19,7 +19,8 @@ const tar = process.platform === 'win32' ? 'tar.exe' : 'tar'
 const expected = [
   'package.json', 'cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'LICENSE', 'README.md', 'UPSTREAM.md',
   'SECURITY.md', 'CONTRIBUTING.md', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md',
-  'docs/SELF-HOST.md', 'docs/EN.md', 'docs/TECHNICAL-HISTORY.md', 'docs/VERIFICATION.md', 'lib/THIRD_PARTY_LICENSES.txt',
+  'docs/SELF-HOST.md', 'docs/EN.md', 'docs/TECHNICAL-HISTORY.md', 'docs/VERIFICATION.md',
+  'docs/GITHUB.md', 'docs/ARTIFACTS.md', 'lib/THIRD_PARTY_LICENSES.txt',
   ...['index', 'typert', 'client', 'relay'].map(name => `lib/${name}.js`),
   ...['index.html', 'loader.js', 'loader.css', 'sw.js', 'preamble.js', 'manifest.webmanifest', 'icon.svg', 'licenses.txt'].map(name => `lib/web/${name}`),
 ].sort()
@@ -31,7 +32,7 @@ function run(exe, args, options = {}) {
   return result.stdout
 }
 
-const privatePath = /(?:^|\/)(?:(?:node_modules|\.dsh)(?:\/|$)|(?:.*\.access[^/]*\.json|.*\.env(?:\..+)?|state\.json|.*\.(?:pem|key|pfx|p12|log|tgz|zip|map))$)/i
+const privatePath = /(?:^|\/)(?:(?:node_modules|\.dsh)(?:\/|$)|(?:.*\.access[^/]*\.json|.*\.env(?:\..+)?|state\.json(?:\.guard)?|.*\.(?:pem|key|pfx|p12|log|tgz|zip|map|tmp))$)/i
 const sensitive = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|\b(?:npm_[\w-]{34,}|gh[pous]_[\w-]{30,}|AKIA[0-9A-Z]{16})\b|\b(?:https?|wss?):\/\/[^\s/@]+:[^\s/@]+@[^\s/]+\.[^\s/]+|[A-Za-z]:[\\/]Users[\\/]|\/home\/[^/\s]+\/\.ssh\//
 const forbiddenLabels = /\u5185\u90e8|\u79d8\u5bc6|\u673a\u5bc6|\u7edd\u5bc6|\u5bc6\u7ea7|\u6d89\u5bc6|\u4fdd\u5bc6/
 const localPath = /\b[A-Za-z]:[\\/](?![\\/])[^\s:]+[\\/]|\/(?:Users|home)\/[^/\s]+\/|\bfile:\/\/\/|\b(?:AppData|Desktop)[\\/](?:Local|Roaming)[\\/]/i
@@ -115,6 +116,7 @@ assert.ok(mit.includes(`Copyright (c) 2026 ${pkg.author} (modifications and addi
 assert.ok(mit.includes('Permission is hereby granted, free of charge') && mit.includes('THE SOFTWARE IS PROVIDED "AS IS"'))
 const readme = read('README.md')
 assert.ok(readme.includes(pkg.author))
+assert.ok(read('SECURITY.md').includes('Report a vulnerability') && readme.includes('Report a vulnerability'))
 assert.ok(readme.includes('作为独立 DSH 插件发布') && readme.includes('docs/TECHNICAL-HISTORY.md'))
 assert.ok(read('docs/TECHNICAL-HISTORY.md').includes('packages/dsh-remote-access'))
 assert.ok(readme.includes(projectDetails()), 'Refresh the plugin page with npm run docs:sync')

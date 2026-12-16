@@ -46,7 +46,7 @@ export class Connections {
   /** Tell each of the device's connections it was revoked, then close them. */
   revoke(deviceKey: string): void {
     for (const channel of this.#byDevice.get(deviceKey) ?? []) {
-      channel.send({ t: 'revoked' })
+      try { channel.send({ t: 'revoked' }) } catch { /* notification is best-effort */ }
       channel.close(Close.forbidden, 'revoked')
     }
   }

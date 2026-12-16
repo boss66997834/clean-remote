@@ -40,6 +40,7 @@ test('a failed second file selection cannot commit a previously imported key', a
 test('turn-off and device actions take precedence over slow diagnostics, not over other writes', () => {
   assert.equal(canStart('test', 'switch', true), true)
   assert.equal(canStart('test', 'device', true), true)
+  assert.equal(canStart('test', 'device', false), true)
   assert.equal(canStart('test', 'switch', false), false)
   assert.equal(canStart('test', 'test', true), false)
   assert.equal(canStart('save', 'switch', true), false)

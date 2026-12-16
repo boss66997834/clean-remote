@@ -37,7 +37,8 @@ export interface Service {
   createInvite(): Result
   cancelInvite(): Result
   decide(key: string, approved: boolean): Result
-  revoke(key: string): Result
+  revoke(key: string, hostId: string): Result
+  recover(hostId: string): Result
 }
 interface KeyInfo { configured: boolean; writable: boolean }
 interface Credentials {
@@ -115,6 +116,7 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
   const [error, setError] = useState<Key>()
   const [notice, setNotice] = useState<Key>()
   const [draft, setDraft] = useState<Draft>()
+  const [enableReview, setEnableReview] = useState<string>()
   const [result, setResult] = useState<RelayTest>()
   const selectFile = useRef<HTMLInputElement>(null)
   const pending = useRef<AccessSettings | undefined>(undefined)
@@ -122,13 +124,17 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
   const [keyDraft, setKeyDraft] = useState<'empty' | 'invalid' | 'valid' | 'imported' | 'generated'>('empty')
   const { enabled } = settings
   const savedRelay = relayBase(settings.relay)
+  const paused = status?.state === 'paused'
   const fields = draft ?? { relay: savedRelay ? settings.relay : '', hostName: settings.hostName, revision: snapshot.revision }
   const relay = relayBase(fields.relay.trim())
   const changedRelay = savedRelay !== relay
   const dirty = !!draft || keyDraft !== 'empty'
+  const listVersion = !enabled && !dirty && status?.state === 'off' && status.devices?.length
+    ? JSON.stringify([status.hostId, ...status.devices.map(d => d.key)]) : undefined
+  const confirmingEnable = !!listVersion && enableReview === listVersion
   const conflict = dirty && fields.revision !== snapshot.revision
   const configured = !!savedRelay && key?.configured === true
-  const locked = !!busy || !snapshot.writable
+  const locked = !!busy || !snapshot.writable || paused
   const requiresKey = changedRelay || !key?.configured
   const canSave = !!relay && !!key && !locked && !conflict && dirty && keyDraft !== 'invalid' &&
     (keyDraft === 'empty' ? !requiresKey : key.writable)
@@ -141,7 +147,6 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
 
   // The Host only publishes snapshots. Allow one read at a time and retire it on mutation or unmount.
   useEffect(() => {
-    if (!enabled && busy !== 'test') { setStatus(undefined); setStatusFailed(false); return }
     if (busy && busy !== 'test') return
     let live = true
     let timer: number | undefined
@@ -152,19 +157,20 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
       } catch {
         if (live) { setStatus(undefined); setStatusFailed(true) }
       }
-      if (live) timer = window.setTimeout(poll, busy === 'test' ? 500 : 1000)
+      if (live) timer = window.setTimeout(poll, busy === 'test' ? 500 : enabled ? 1000 : 3000)
     }
     void poll()
     return () => { live = false; window.clearTimeout(timer) }
-  }, [enabled, busy, service])
+  }, [enabled, busy, service, savedRelay])
 
   const clearPassword = () => {
     pending.current = undefined
     if (password.current) password.current.value = ''
     setKeyDraft('empty')
   }
-  const reset = () => { clearPassword(); setDraft(undefined); setError(undefined); setNotice(undefined); setResult(undefined); setNext(undefined) }
+  const reset = () => { clearPassword(); setDraft(undefined); setError(undefined); setNotice(undefined); setResult(undefined); setNext(undefined); setEnableReview(undefined) }
   const edit = (change: Partial<Draft>) => {
+    setEnableReview(undefined)
     setNext(undefined)
     setResult(undefined)
     setNotice(undefined)
@@ -230,11 +236,13 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
         }
       }
       setDraft(undefined)
+      if (changedRelay) setStatus(undefined)
       setNotice('saved')
       if (accessKey || changedRelay) setNext('testNext')
     })
   }
   const toggle = () => run('switch', 'saveFailed', async () => {
+    setEnableReview(undefined)
     if (!await form.mutate([{ op: 'set', path: ['enabled'], value: !enabled }], snapshot.revision)) return setError('saveFailed')
     setStatus(undefined)
     setStatusFailed(false)
@@ -262,15 +270,20 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
       ], revision)
     } catch { return false } finally { setBusy(undefined) }
   }
-  const act = (action: () => Result) => run('device', 'actionFailed', async () => {
-    setStatus(await unwrap(action()))
+  const act = (action: () => Result, success?: Key) => run('device', success === 'recovered' ? 'recoveryFailed' : 'actionFailed', async () => {
+    setEnableReview(undefined)
+    const updated = await unwrap(action())
+    setStatus(updated)
+    if (success && updated.state !== 'paused') setNotice(success)
+    else if (success && updated.state === 'paused' && !updated.pendingRemoval) setNotice('revokedReview')
     setStatusFailed(false)
   })
   const running = enabled && status?.state === 'on' ? status : undefined
-  const summary: Key = !enabled ? next ?? (configured && !dirty ? 'disabled' : 'setup')
-    : statusFailed ? 'statusFailed' : running ? linkMessage(running.link)
+  const summary: Key = statusFailed ? 'statusFailed' : paused ? 'paused'
+    : !enabled ? (status?.state === 'failed' ? 'localFailed' : next ?? (configured && !dirty ? 'disabled' : 'setup'))
+    : running ? linkMessage(running.link)
       : status?.state === 'failed' ? 'failed' : status?.state === 'off' ? 'unconfigured' : 'linkConnecting'
-  const retry = enabled && (status?.state === 'failed' || (running && ['offline', 'refused', 'replaced'].includes(running.link.state)))
+  const retry = status?.state === 'failed' || (running && ['offline', 'refused', 'replaced'].includes(running.link.state))
   return (
     <>
       <section className="card" aria-label={t('enabled')}>
@@ -284,10 +297,12 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
           </div>
           {retry && <button type="button" disabled={!!busy} onClick={() => act(() => service.retry())}>{t('retry')}</button>}
           <button type="button" role="switch" aria-checked={enabled} aria-label={t('enabled')}
-            disabled={!snapshot.writable || !canStart(busy, 'switch', enabled) || (!enabled && (dirty || !configured))} onClick={toggle} />
+            disabled={!snapshot.writable || !canStart(busy, 'switch', enabled) || (!enabled && (dirty || !configured || !status || status.state !== 'off'))}
+            onClick={() => listVersion ? setEnableReview(confirmingEnable ? undefined : listVersion) : toggle()} />
         </div>
+        {confirmingEnable && <p role="alert">{t('reviewBeforeEnable')}</p>}
         <div className="stack">
-          {enabled ? <div><bdi>{savedRelay}</bdi>{settings.hostName && <> · <bdi>{settings.hostName}</bdi></>}<p>{t('editHint')}</p></div>
+          {enabled || paused ? <div><bdi>{savedRelay}</bdi>{settings.hostName && <> · <bdi>{settings.hostName}</bdi></>}<p>{t(paused ? enabled ? 'turnOffFirst' : 'keepOff' : 'editHint')}</p></div>
             : <>
               <div className="stack setup">
                 <div className="actions">
@@ -342,19 +357,21 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
           </div>}
           {!busy && conflict && error !== 'changed' && <p role="alert">{t('changed')}</p>}
           {relay?.startsWith('http:') && <p>{t('loopback')}</p>}
-          <div className="actions">
+          {!paused && <div className="actions">
             {!enabled && <button type="button" className={canSave ? 'primary' : undefined} disabled={!canSave} onClick={save}>{t(busy === 'save' ? 'saving' : keyDraft === 'imported' || keyDraft === 'generated' ? 'confirmSave' : 'save')}</button>}
             <button type="button" className={next === 'testNext' ? 'primary' : undefined} disabled={!!busy || dirty || !configured} onClick={test}>{t(busy === 'test' ? 'testing' : 'test')}</button>
             {dirty && <button type="button" disabled={!!busy} onClick={reset}>{t('cancel')}</button>}
-          </div>
+          </div>}
           {busy === 'test' && <progress aria-label={t('testing')} />}
-          {(result || (busy === 'test' && status?.check)) && <Checks result={result} progress={busy === 'test' ? status?.check : undefined} t={t} />}
+          {!paused && (result || (busy === 'test' && status?.check)) && <Checks result={result} progress={busy === 'test' ? status?.check : undefined} t={t} />}
           {notice && <p role="status" className="notice">{t(notice)}</p>}
           {error && error !== 'actionFailed' && <p role="alert">{t(error)}</p>}
         </div>
       </section>
       {error === 'actionFailed' && <p role="alert">{t(error)}</p>}
-      <Devices key={running?.hostId} status={running} service={service} act={act} busy={!canStart(busy, 'device', enabled)} t={t} />
+      <Devices key={status?.hostId} status={status} enabled={enabled} service={service} act={act}
+        confirmEnable={confirmingEnable && configured && !locked ? toggle : undefined} cancelEnable={() => setEnableReview(undefined)}
+        busy={!canStart(busy, 'device', enabled) || (changedRelay && !paused)} t={t} />
       <WaitSettings saved={timing(settings)} revision={snapshot.revision} disabled={locked || dirty} saving={busy === 'waits'} save={saveTiming} t={t} />
     </>
   )

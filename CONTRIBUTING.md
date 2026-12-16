@@ -1,10 +1,10 @@
 # 参与 clean-remote
 
-clean-remote 由衍生版作者天下粮仓独立维护，按 [MIT 许可](LICENSE) 提供。当前 `0.1.0-rc.2` 为预发布候选，目标为 Windows DSH `0.3.0-rc.2`。请先阅读[取用记录](UPSTREAM.md)和[安全说明](SECURITY.md)。
+clean-remote 由衍生版作者天下粮仓独立维护，按 [MIT 许可](LICENSE) 提供。当前 `0.1.0-rc.3` 为预发布候选，目标为 Windows DSH `0.3.0-rc.2`。请先阅读[取用记录](UPSTREAM.md)和[安全说明](SECURITY.md)。
 
 ## 报告问题
 
-请提供插件、中继、DSH、浏览器及操作系统版本，说明在哪一步失败、预期结果、实际结果和最小复现步骤。可以说明是否使用子路径、反向代理或不同网络，无需提供真实地址。安全问题请按[安全说明](SECURITY.md)私下报告。
+普通故障请提供版本、最小复现、预期及实际结果。安全问题请在发布仓库使用 **Security and quality → Advisories → Report a vulnerability** 私下报告。若入口未开通，只请求维护者开启，不要在公开 Issue 或 PR 披露细节。见[安全说明](SECURITY.md)。
 
 不要提交真实工作区资料、邀请、二维码、密钥、环境文件、接入文件、设备状态、未处理的日志或截图。示例只使用保留域名和临时测试数据。
 
@@ -13,7 +13,7 @@ clean-remote 由衍生版作者天下粮仓独立维护，按 [MIT 许可](LICEN
 ## 修改与验证
 
 1. 从独立分支开始，每次只解决一个问题。修复缺陷时先补能复现该问题的测试；改动交互时同步中英文文案和用法说明。修改项目署名、许可、变更记录或贡献说明后，用 `npm run docs:sync` 同步插件详情页。
-2. 在源码根目录按[构建说明](README.md)准备 Node.js ≥ 24.22.1 和 npm。运行 `npm run check` 后再运行 `npm run verify:release`，最后执行 `git diff --check`。Windows PowerShell 用 `npm.cmd`。验证临时包不会发布或保留安装包。
+2. 在源码根目录按[构建说明](README.md)准备 Node.js ≥ 24.22.1 和 npm。先用 `node scripts/preflight.mjs` 校验锁与安装策略，执行 `npm ci --ignore-scripts --no-audit --no-fund` 后运行 `npm run check`、`npm run verify:release` 和 `git diff --check`。Windows PowerShell 用 `npm.cmd`。验证临时包不会发布或保留安装包。
 3. 涉及 DSH 接口时，在目标版本的 Windows DSH 会话运行 `npm run smoke:desktop`。缺少运行环境时，请标明未执行的检查。真实手机跨网、安装与升级、混合版本仍需用户在演示环境确认，不能用回环测试代替。
 4. 提交变更时说明用户可见的影响、复现与验证结果、尚未验证的范围，以及是否影响旧配置、配对或回退。涉及权限、凭据或网络请求时，说明新增的访问范围和拒绝路径。
 

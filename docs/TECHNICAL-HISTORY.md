@@ -1,6 +1,6 @@
 # 技术交底：从网页代理到独立的 clean-remote 插件
 
-维护者：天下粮仓 · 适用版本：`0.1.0-rc.2` · 目标宿主：DSH `0.3.0-rc.2`
+维护者：天下粮仓 · 适用版本：`0.1.0-rc.3` · 目标宿主：DSH `0.3.0-rc.2`
 
 **电脑始终持有工作区、会话和执行中的任务。** 手机是这台电脑的另一个浏览器客户端。中继帮助两端建立连接；手机不用同步一份工作区，也不把整块电脑屏幕当成视频传输。理解这条分工，才容易分清网页能打开、任务能实时更新和手机能回答审批之间的区别。
 
@@ -64,7 +64,7 @@ DSH 本来就有浏览器界面。浏览器加载页面、脚本和样式，通�
 2. DSH 网关转发确认请求，携带事件标识和会话相关信息。手机展示请求。电脑仍保留待决状态，并没有因为发送到手机就自动批准。
 3. 用户选择拒绝。手机经同一连接发送 `$events/result`，网关核对事件、接收端和连接归属，随后把决定交还原任务。脚本 `scripts/smoke-dsh.mjs` 用合成事件复验了这一往返。
 4. 若手机点完后立刻断网，结果可能已到电脑，也可能还没到。隧道令未完成的交换失败，不把这次点击自动重发到新连接。恢复后先查任务和待办状态，再由用户决定下一步。这里不承诺跨网络故障的“恰好执行一次”。
-5. 在电脑上撤销设备，授权表更新后关闭该设备已建立的通道，释放对应 Peer。撤权阻止后续接入，不会取消已执行的任务，也不会抹去手机已经下载的内容。
+5. 在电脑撤权时先断开目标设备全部通道、阻止旧授权重连，再写入和重读本地授权表。保存失败则暂停服务。关闭远控时也能按已保存基址管理设备，无需访问中继。撤权不会取消已执行的任务，也不会抹去手机已经下载的内容。
 
 ## 6. clean-remote 独立改造的范围
 
@@ -91,4 +91,4 @@ DSH 本来就有浏览器界面。浏览器加载页面、脚本和样式，通�
 | 如何拒绝未审查的接口？ | `src/connections/handler.ts`、`src/gate/gate.ts` | `test/gate.test.ts` |
 | 修改等待时长是否断开旧连接、重放旧操作？ | `src/relay-link/link.ts`、`src/web/connection.ts`、`src/protocol/timing.ts` | `test/relay-link.test.ts`、`test/web/connection.test.ts`、`scripts/smoke-dsh.mjs` |
 
-从源码根目录依次执行 `npm ci --ignore-scripts --no-audit --no-fund`、`npm run check` 和 `npm run verify:release`。目标版本的 Windows DSH 环境另执行 `npm.cmd run smoke:desktop`。桌面联验使用实际 DSH 组件与合成数据，验证了回环连接、页面资源、模型与会话查询、模拟拒绝以及撤权。手机后台恢复、外网证书、真实双端交互仍需按[演示清单](VERIFICATION.md)验证。部署和风险说明见[自建指南](SELF-HOST.md)及[安全边界](../SECURITY.md)。
+从源码根目录依次执行 `node scripts/preflight.mjs`、`npm ci --ignore-scripts --no-audit --no-fund`、`npm run check` 和 `npm run verify:release`。目标版本的 Windows DSH 环境另执行 `npm.cmd run smoke:desktop`。桌面联验使用实际 DSH 组件与合成数据，验证了回环连接、页面资源、模型与会话查询、模拟拒绝以及撤权。手机后台恢复、外网证书、真实双端交互仍需按[演示清单](VERIFICATION.md)验证。部署和风险说明见[自建指南](SELF-HOST.md)及[安全边界](../SECURITY.md)。

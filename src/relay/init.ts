@@ -8,21 +8,27 @@ import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:p
 import { parseArgs, parseEnv } from 'node:util'
 import { encodeAccessFile, MAX_ACCESS_BYTES, parseAccessFile } from '../protocol/access.ts'
 import { relayBase } from '../protocol/relay.ts'
-import { ConfigurationError, relayConfig } from './config.ts'
+import { ConfigurationError, isLoopback, relayConfig, relayHost } from './config.ts'
 
 const ENV = 'relay.env'
 const ACCESS = 'clean-remote.access.json'
 
 function command([action, ...args]: string[]) {
-  const usage = new ConfigurationError('Expected init --url <base> --dir <private-dir> [--no-start] or export --dir <private-dir>. See --help.')
+  const usage = new ConfigurationError('Expected init --url <base> --dir <private-dir> [--no-start | --allow-non-loopback] or export --dir <private-dir>. See --help.')
   if (action !== 'init' && action !== 'export') throw usage
   try {
     const { values, tokens } = parseArgs({
-      args, tokens: true, options: { dir: { type: 'string' }, url: { type: 'string' }, 'no-start': { type: 'boolean' } },
+      args, tokens: true, options: {
+        dir: { type: 'string' }, url: { type: 'string' },
+        'no-start': { type: 'boolean' }, 'allow-non-loopback': { type: 'boolean' },
+      },
     })
     if (!values.dir?.trim() || tokens.length !== Object.keys(values).length) throw usage
     if (action === 'export' ? tokens.length !== 1 : !values.url) throw usage
-    return { action, dir: resolve(values.dir), url: values.url, start: action === 'init' && !values['no-start'] }
+    const start = action === 'init' && !values['no-start']
+    const allowNonLoopback = values['allow-non-loopback'] ?? false
+    if (allowNonLoopback && !start) throw usage
+    return { action, dir: resolve(values.dir), url: values.url, start, allowNonLoopback }
   } catch {
     // parseArgs diagnostics include the caller's input, which may contain a credential.
     throw usage
@@ -103,10 +109,15 @@ function readSettings(text: string) {
 }
 
 export function prepareRelay(argv: string[], env: NodeJS.ProcessEnv, web: string) {
-  const { action, dir, url, start } = command(argv)
+  const { action, dir, url, start, allowNonLoopback } = command(argv)
   const requested = relayBase(url ?? '')
   if (action === 'init' && !requested) throw new ConfigurationError('Use a public HTTPS or loopback HTTP base URL for --url.')
   if (env.RELAY_ACCESS_KEYS !== undefined) throw new ConfigurationError('Unset RELAY_ACCESS_KEYS for init/export, or use environment mode without arguments.')
+  const host = start ? relayHost(env.HOST) : undefined
+  if (host && !isLoopback(host) && !allowNonLoopback) {
+    throw new ConfigurationError('init requires a loopback HOST. Unset HOST or explicitly use --allow-non-loopback with an HTTPS --url.')
+  }
+  if (allowNonLoopback && !requested?.startsWith('https:')) throw new ConfigurationError('--allow-non-loopback requires an HTTPS --url.')
   checkDirectory(dir, web, action === 'init')
   const envPath = join(dir, ENV), accessPath = join(dir, ACCESS)
   const stored = readPrivate(envPath), previous = readPrivate(accessPath)
@@ -116,8 +127,8 @@ export function prepareRelay(argv: string[], env: NodeJS.ProcessEnv, web: string
   const settings = stored === undefined
     ? { RELAY_URL: requested, RELAY_ACCESS_KEYS: randomBytes(32).toString('base64url') }
     : readSettings(stored)
-  const { HOST, PORT, RELAY_CLIENT_IP_HEADER } = env
-  const config = relayConfig({ ...settings, ...start && { HOST, PORT, RELAY_CLIENT_IP_HEADER } })
+  // Pin localhost to a literal and never inherit proxy-header trust during quick setup.
+  const config = relayConfig({ ...settings, ...start && { HOST: host === 'localhost' ? '127.0.0.1' : host, PORT: env.PORT } })
   const { url: relay, accessKeys } = config.relay
   if ((requested && requested !== relay) || (env.RELAY_URL !== undefined && relayBase(env.RELAY_URL) !== relay)) {
     throw new ConfigurationError('Relay addresses do not match. Use the original address and directory.')

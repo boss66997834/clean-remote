@@ -17,6 +17,7 @@ import { prepareRelay } from '../../src/relay/init.ts'
 
 const entry = fileURLToPath(new URL('../../src/relay/main.ts', import.meta.url))
 const relay = 'https://relay.test/remote/'
+const allow = '--allow-non-loopback'
 const start = (dir: string, url = relay) => ['init', '--url', url, '--dir', dir]
 const init = (dir: string, url = relay) => [...start(dir, url), '--no-start']
 const issue = (dir: string) => ['export', '--dir', dir]
@@ -31,6 +32,55 @@ function fixture(t: TestContext) {
   const run = (args: string[], env: NodeJS.ProcessEnv = {}) => prepareRelay(args, env, web)
   return { root, dir, web, run, envPath: join(dir, 'relay.env'), accessPath: join(dir, 'clean-remote.access.json') }
 }
+
+test('foreground init defaults to loopback, honors PORT and ignores inherited proxy trust', t => {
+  const { dir, run } = fixture(t)
+  const first = run(start(dir), { RELAY_CLIENT_IP_HEADER: 'X-Real-IP' }).config!
+  assert.equal(first.host, '127.0.0.1')
+  assert.equal(first.port, 8787)
+  assert.equal(first.relay.address, undefined)
+  for (const HOST of ['127.0.0.2', '::1', '::ffff:127.0.0.1', ' LocalHost ']) {
+    const config = run(start(dir), { HOST, PORT: '0', RELAY_CLIENT_IP_HEADER: 'bad header' }).config!
+    assert.equal(config.host, HOST === ' LocalHost ' ? '127.0.0.1' : HOST)
+    assert.equal(config.port, 0)
+    assert.equal(config.relay.address, undefined)
+  }
+})
+
+test('foreground init rejects inherited non-loopback HOST before creating files; HTTPS opt-in is per start', t => {
+  const { dir, envPath, run } = fixture(t)
+  for (const HOST of ['0.0.0.0', '::', '192.0.2.10', '::ffff:192.0.2.10']) {
+    assert.throws(() => run(start(dir), { HOST }), error => {
+      assert.ok(error instanceof ConfigurationError)
+      assert.match(error.message, /HOST.*--allow-non-loopback/)
+      assert.ok(!error.message.includes(HOST) && !error.message.includes(relay))
+      return true
+    })
+  }
+  const env = { HOST: '0.0.0.0', PORT: '9001', RELAY_CLIENT_IP_HEADER: 'X-Real-IP' }
+  assert.throws(() => run([...start(dir, 'http://127.0.0.1:8787/'), allow], env), /HTTPS/)
+  assert.ok(!existsSync(dir))
+
+  const args = [...start(dir), allow]
+  const config = run(args, env).config!
+  assert.equal(config.host, env.HOST)
+  assert.equal(config.port, 9001)
+  assert.equal(config.relay.address, undefined)
+  assert.ok(read(envPath) === `RELAY_URL=${relay}\nRELAY_ACCESS_KEYS=${config.relay.accessKeys[0]}\n`)
+  assert.throws(() => run(start(dir), env), /--allow-non-loopback/)
+  assert.equal(run(args).config?.host, '127.0.0.1')
+})
+
+test('init --no-start and export ignore listener settings without granting future permission', t => {
+  const { dir, accessPath, run } = fixture(t)
+  const env = { HOST: '::', PORT: 'invalid', RELAY_CLIENT_IP_HEADER: 'bad header' }
+  assert.equal(run(init(dir), env).config, undefined)
+  const original = read(accessPath)
+  unlinkSync(accessPath)
+  assert.equal(run(issue(dir), env).config, undefined)
+  assert.ok(read(accessPath) === original)
+  assert.throws(() => run(start(dir), env), /--allow-non-loopback/)
+})
 
 test('init --no-start creates a private pair once; only export reissues a removed transfer file', t => {
   const { dir, run, envPath, accessPath } = fixture(t)
@@ -87,6 +137,7 @@ test('unknown, repeated and unsafe arguments fail without echoing values or crea
   const marker = 'example-input-not-for-diagnostics'
   for (const args of [
     ['start'], ['init', '--dir', dir], [...init(dir), '--no-start'], [...init(dir), '--dir', dir],
+    [...start(dir), allow, allow], [...init(dir), allow], [...issue(dir), allow],
     [...issue(dir), '--url', relay], [...issue(dir), '--no-start'], init(dir, `https://relay.test/?token=${marker}`),
     init(dir, 'http://remote.test/'), [...init(dir), `--${marker}`],
   ]) assert.throws(() => run(args), ConfigurationError)

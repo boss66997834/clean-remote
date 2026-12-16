@@ -84,6 +84,7 @@ export class Pairing {
       channel.close(Close.protocolError, 'invalid device authentication')
       return undefined
     }
+    if (this.#store.recovery?.key === auth.key) return refuse(channel, 'unknown-device')
     const known = this.#store.device(auth.key)
     if (known !== undefined) {
       ready()

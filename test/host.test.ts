@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
+import { HostStore } from '../src/devices/store.ts'
 import { ACCESS_KEY_REF, descriptors } from '../src/typert.ts'
 import { ACCESS_KEY, startRelay, until } from './loopback.ts'
 
@@ -26,12 +28,14 @@ async function setup(t: TestContext) {
     await rm(home, { recursive: true, force: true })
   })
   let secret: string | undefined
+  let reads = 0
   const transaction = new AsyncLocalStorage<boolean>()
   const services = {
     webServer: { readResource: () => assert.fail('No request expected') },
     connection: { createPeer: () => assert.fail('No devices'), createSharedFetchHandler: () => ({}) },
     typertGateway: { wireStream: {} }, hmr: { executing: transaction },
     credentials: { async resolve(ref: string) {
+      reads++
       assert.equal(ref, ACCESS_KEY_REF)
       assert.equal(transaction.getStore(), undefined)
       return secret ? { value: secret } : undefined
@@ -40,6 +44,8 @@ async function setup(t: TestContext) {
   for (const [name, value] of Object.entries(services)) root.provide(name, value)
   return {
     home, relay,
+    path: join(home, 'plugins', 'clean-remote', createHash('sha256').update(relay).digest('hex'), 'state.json'),
+    get reads() { return reads },
     update(value?: string) {
       secret = value
       transaction.run(true, () => root.emit('credentials/reference-updated', ACCESS_KEY_REF))
@@ -53,7 +59,7 @@ async function setup(t: TestContext) {
   }
 }
 
-test('local management: seven methods, disabled by default, no identity until needed', async t => {
+test('local management: disabled by default, no identity until needed', async t => {
   const { home, load } = await setup(t)
   const { service } = await load()
   assert.deepEqual(remoteMethods(service).map(m => m.method).sort(), descriptors.map(m => m.method).sort())
@@ -61,6 +67,153 @@ test('local management: seven methods, disabled by default, no identity until ne
   assert.deepEqual(await service.test(), { state: 'unconfigured' })
   await assert.rejects(service.createInvite(), /not running/)
   assert.deepEqual(await readdir(home), [])
+})
+
+async function seeded(path: string) {
+  const store = await HostStore.open(path)
+  for (const key of ['one', 'two']) await store.add({ key, name: 'Phone', pairedAt: new Date().toISOString() })
+  return store
+}
+
+test('offline revocation needs no relay key or registration, targets one Host and survives reload', async t => {
+  const env = await setup(t)
+  const store = await seeded(env.path)
+  const { hostId } = store.identity
+  const { service, fiber } = await env.load(false)
+  const off = await service.status()
+  assert.equal(off.state, 'off')
+  assert.equal(off.hostId, hostId)
+  assert.deepEqual(off.devices?.map(d => d.connections), [0, 0])
+  assert.doesNotMatch(JSON.stringify(off), /privateKey|signing|noise|accessKey/)
+  await assert.rejects(service.revoke('one', 'different-host'), /Refresh/)
+  await assert.rejects(service.revoke('missing', hostId), /Refresh/)
+  const next = await service.revoke('one', hostId)
+  assert.equal(next.state, 'off')
+  assert.deepEqual(next.devices?.map(d => d.key), ['two'])
+  await fiber.dispose()
+  const reopened = await env.load(false)
+  assert.deepEqual((await reopened.service.status()).devices?.map(d => d.key), ['two'])
+  assert.equal(env.reads, 0)
+  assert.equal((await HostStore.existing(env.path))?.recovery, undefined)
+})
+
+test('interrupted sessions stay paused across credential changes until the owner reviews devices offline', async t => {
+  const env = await setup(t)
+  const store = await seeded(env.path)
+  const { hostId } = store.identity
+  await store.arm() // simulate a process that ended without a clean stop
+  const original = await env.load(true)
+  env.update(JSON.stringify({ relay: env.relay, accessKey: ACCESS_KEY }))
+  assert.equal((await original.service.retry()).state, 'paused')
+  assert.equal((await original.service.test()).state, 'unconfigured')
+  await assert.rejects(original.service.recover(hostId), /Turn remote access off/)
+  await original.fiber.dispose()
+  assert.equal(env.reads, 0)
+  const off = await env.load(false)
+  assert.equal((await off.service.revoke('one', hostId)).state, 'paused')
+  await assert.rejects(off.service.recover('stale-host'), /Refresh/)
+  assert.equal((await off.service.recover(hostId)).state, 'off')
+  assert.equal(env.reads, 0)
+  await off.fiber.dispose()
+  const resumed = await env.load(true)
+  const snapshot = await resumed.service.status()
+  assert.equal(snapshot.state, 'on')
+  assert.deepEqual(snapshot.devices?.map(d => d.key), ['two'])
+  await resumed.fiber.dispose()
+  assert.equal((await HostStore.existing(env.path))?.recovery, undefined)
+})
+
+test('arming never overwrites a pre-existing recovery record and can retry after a clean release', async t => {
+  const env = await setup(t)
+  const first = await seeded(env.path)
+  const next = (await HostStore.existing(env.path))!
+  await first.arm()
+  const marker = await readFile(`${env.path}.guard`, 'utf8')
+  assert.doesNotMatch(marker, /privateKey|noise|accessKey/)
+  await assert.rejects(next.arm(), { code: 'EEXIST' })
+  assert.ok((await readFile(`${env.path}.guard`, 'utf8')) === marker)
+  await first.disarm()
+  await next.arm()
+  await next.disarm()
+  assert.equal((await HostStore.existing(env.path))?.recovery, undefined)
+})
+
+test('stale device snapshots cannot restore a removed device or replace a different identity', async t => {
+  const env = await setup(t)
+  const current = await seeded(env.path)
+  const stale = (await HostStore.existing(env.path))!
+  await current.remove('two')
+  await assert.rejects(stale.arm(), /verification failed/)
+  await assert.rejects(stale.remove('one'), /verification failed/)
+  const saved = (await HostStore.existing(env.path))!
+  assert.deepEqual(saved.devices.map(d => d.key), ['one'])
+  assert.equal(saved.recovery, undefined)
+  const other = await seeded(join(env.home, 'other', 'state.json'))
+  assert.ok(env.path.startsWith(join(env.home, 'plugins', 'clean-remote')))
+  await rename(env.path, `${env.path}.previous`)
+  await rename(join(env.home, 'other', 'state.json'), env.path)
+  await assert.rejects(saved.remove('two'), /verification failed/)
+  await assert.rejects(saved.recover(), /verification failed/)
+  assert.equal((await HostStore.existing(env.path))?.identity.hostId, other.identity.hostId)
+})
+
+test('an unavailable offline marker keeps access suspended and can be retried without credentials', async t => {
+  const env = await setup(t)
+  const { hostId } = (await seeded(env.path)).identity
+  const { service } = await env.load(false)
+  assert.equal((await service.status()).state, 'off')
+  const guard = `${env.path}.guard`
+  assert.ok(guard.startsWith(join(env.home, 'plugins', 'clean-remote')))
+  await mkdir(guard)
+  try {
+    const blocked = await service.revoke('one', hostId)
+    assert.equal(blocked.state, 'paused')
+    assert.equal(blocked.pendingRemoval, 'one')
+    await assert.rejects(service.recover(hostId), /Could not verify/)
+    assert.equal((await service.retry()).state, 'paused')
+  } finally { await rmdir(guard) }
+  assert.equal((await service.recover(hostId)).state, 'off')
+  assert.deepEqual((await HostStore.existing(env.path))!.devices.map(d => d.key), ['two'])
+  assert.equal(env.reads, 0)
+})
+
+test('a failed device write stops service, survives reload and can be retried only while off', async t => {
+  const env = await setup(t)
+  const { hostId } = (await seeded(env.path)).identity
+  env.update(JSON.stringify({ relay: env.relay, accessKey: ACCESS_KEY }))
+  const active = await env.load(true)
+  assert.equal((await active.service.status()).state, 'on')
+  // Only obstruct the state destination within the disposable test home.
+  assert.ok(env.path.startsWith(join(env.home, 'plugins', 'clean-remote')))
+  const saved = `${env.path}.saved`
+  await rename(env.path, saved)
+  await mkdir(env.path)
+  try {
+    const status = await active.service.revoke('one', hostId)
+    assert.equal(status.state, 'paused')
+    assert.equal(status.pendingRemoval, 'one')
+    assert.equal((await active.service.retry()).state, 'paused')
+    await assert.rejects(active.service.createInvite(), /not running/)
+    await assert.rejects(active.service.recover(hostId), /Turn remote access off/)
+  } finally {
+    await rmdir(env.path)
+    await rename(saved, env.path)
+  }
+  await active.fiber.dispose()
+  const before = env.reads
+  const restart = await env.load(true)
+  const paused = await restart.service.status()
+  assert.equal(paused.state, 'paused')
+  assert.equal(paused.pendingRemoval, 'one')
+  assert.equal(env.reads, before)
+  await restart.fiber.dispose()
+  const off = await env.load(false)
+  const done = await off.service.recover(hostId)
+  assert.equal(done.state, 'off')
+  assert.deepEqual(done.devices?.map(d => d.key), ['two'])
+  assert.equal(env.reads, before)
+  await off.fiber.dispose()
+  assert.deepEqual((await HostStore.existing(env.path))?.devices.map(d => d.key), ['two'])
 })
 
 test('DSH schema exposes whole-second defaults and rejects out-of-range timing writes', () => {

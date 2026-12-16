@@ -79,6 +79,7 @@ export class RemoteAccess {
   }
 
   start(): void {
+    if (this.#stopped || this.#options.store.recovery) throw new Error('Remote access suspended')
     this.#link.start()
   }
 
@@ -128,11 +129,16 @@ export class RemoteAccess {
     return this.#pairing.decide(key, approved)
   }
 
-  /** Forget the device and end its connections at once. */
+  /** Close every channel for this key before waiting on disk. A failed
+   * revocation stops the listener and all remaining connections, never retries. */
   async revoke(key: string): Promise<void> {
-    await this.#options.store.remove(key)
-    this.#connections.revoke(key)
-    this.#changed()
+    try {
+      this.#connections.revoke(key)
+      await this.#options.store.remove(key)
+    } catch (error) {
+      this.stop()
+      throw error
+    } finally { this.#changed() }
   }
 
   async #serve(socket: SocketLike): Promise<void> {

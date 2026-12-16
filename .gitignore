@@ -15,5 +15,7 @@ lib/
 coverage/
 artifacts/
 state.json
+state.json.guard
+*.sigstore.json
 *.log
 .DS_Store

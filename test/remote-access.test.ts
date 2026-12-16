@@ -154,6 +154,53 @@ test('fixed retry does not change the QR format or let a replaced invite through
   assert.equal(access.status().pending.length, 0)
 })
 
+test('revoking one phone disconnects it before storage completes and leaves the second phone online', async t => {
+  const relay = await startRelay(t)
+  const { access, store } = await startHost(t, relay)
+  await until(() => access.status().link.state === 'online', 'registration')
+  async function approved() {
+    const key = await generateDeviceKey()
+    const link = parsePairingLink(new URL(access.createInvite()).hash)!
+    const phone = await connectDevice(relay, link, key, link.invite)
+    await until(() => access.status().pending.length === 1, 'pending')
+    const id = access.status().pending[0]!.key
+    access.decide(id, true)
+    assert.equal((await phone.channel.receive()).header.t, 'ready')
+    return { id, key, link, channel: phone.channel }
+  }
+  const a = await approved(), b = await approved()
+  await until(() => access.status().devices.every(d => d.connections === 1), 'both phones connected')
+  const removal = access.revoke(a.id)
+  assert.equal(store.device(a.id), undefined, 're-entry denied immediately before the first await')
+  assert.ok(store.device(b.id))
+  assert.equal((await a.channel.receive()).header.t, 'revoked')
+  await removal
+  await new TunnelClient(b.channel, () => {}).ping()
+  assert.equal((await connectDevice(relay, a.link, a.key)).reply.reason, 'unknown-device')
+  assert.equal((await connectDevice(relay, b.link, b.key)).reply.t, 'ready')
+})
+
+test('a storage refusal cannot skip disconnection or leave the control link retrying', async t => {
+  const relay = await startRelay(t)
+  const { access, store } = await startHost(t, relay)
+  await until(() => access.status().link.state === 'online', 'registration')
+  const link = parsePairingLink(new URL(access.createInvite()).hash)!
+  const phone = await connectDevice(relay, link, await generateDeviceKey(), link.invite)
+  await until(() => access.status().pending.length === 1, 'pending')
+  const key = access.status().pending[0]!.key
+  access.decide(key, true)
+  assert.equal((await phone.channel.receive()).header.t, 'ready')
+  const failure = Promise.withResolvers<void>()
+  t.mock.method(store, 'remove', () => failure.promise)
+  const rejected = assert.rejects(access.revoke(key), /test persistence/)
+  assert.equal((await phone.channel.receive()).header.t, 'revoked')
+  failure.reject(new Error('test persistence refusal'))
+  await rejected
+  access.retryRegistration()
+  assert.equal(access.status().link.state, 'stopped')
+  assert.throws(() => access.start(), /suspended/)
+})
+
 test('an invite admits one device; strangers, declined and unanswered devices are turned away', async t => {
   const relay = await startRelay(t)
   const { access } = await startHost(t, relay, { pairing: { approvalMs: 100 } })

@@ -26,6 +26,7 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
+      - run: node scripts/preflight.mjs
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run check
       - run: npm run verify:release

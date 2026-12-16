@@ -153,27 +153,34 @@ try {
     assert.equal(result.ok, true, action + ': ' + result.error?.code)
     return result.value
   }
-  const { invite } = await local('createInvite')
-  const paired = auth.parsePairingLink(new URL(invite.link).hash)
-  assert.equal(new URL(invite.link).hash.split('.').length, 3)
-  assert.equal(paired.timing, undefined)
-  socket = new WebSocket(url.replace('http:', 'ws:') + RELAY_PATHS.connect + paired.hostId)
-  await new Promise((done, fail) => {
-    socket.addEventListener('message', e => JSON.parse(e.data).t === 'open' ? done() : fail(new Error('not paired')), { once: true })
-    socket.addEventListener('close', () => fail(new Error('closed')), { once: true })
-  })
-  phone = await Channel.connect(socket, paired.hostKey, prologue('relay', paired.hostId), AbortSignal.timeout(3000))
-  const device = await auth.generateDeviceKey()
-  phone.send(await auth.deviceAuth(device, phone.hash, { invite: paired.invite, name: 'Loopback' }))
-  assert.equal((await phone.receive()).header.t, 'pending')
-  await until(async () => (await local('status')).pending.length === 1)
-  const pending = (await local('status')).pending[0]
-  assert.equal(pending.code, await auth.pairingCode(phone.hash))
-  await local('decide', { key: pending.key, approved: true })
-  const admitted = (await phone.receive()).header
-  assert.equal(admitted.t, 'ready')
-  assert.equal(admitted.host, 'DSH', 'a blank alias must not expose the system hostname')
-  assert.deepEqual(admitted.timing, prefs)
+  async function connectDevice(paired, device, withInvite) {
+    socket = new WebSocket(url.replace('http:', 'ws:') + RELAY_PATHS.connect + paired.hostId)
+    await new Promise((done, fail) => {
+      socket.addEventListener('message', e => JSON.parse(e.data).t === 'open' ? done() : fail(new Error('not paired')), { once: true })
+      socket.addEventListener('close', () => fail(new Error('closed')), { once: true })
+    })
+    phone = await Channel.connect(socket, paired.hostKey, prologue('relay', paired.hostId), AbortSignal.timeout(3000))
+    phone.send(await auth.deviceAuth(device, phone.hash, withInvite ? { invite: paired.invite, name: 'Loopback' } : undefined))
+    return (await phone.receive()).header
+  }
+  async function pairDevice(expected) {
+    const { invite } = await local('createInvite')
+    const paired = auth.parsePairingLink(new URL(invite.link).hash)
+    assert.equal(new URL(invite.link).hash.split('.').length, 3)
+    assert.equal(paired.timing, undefined)
+    const device = await auth.generateDeviceKey()
+    assert.equal((await connectDevice(paired, device, true)).t, 'pending')
+    await until(async () => (await local('status')).pending.length === 1)
+    const pending = (await local('status')).pending[0]
+    assert.equal(pending.code, await auth.pairingCode(phone.hash))
+    await local('decide', { key: pending.key, approved: true })
+    const admitted = (await phone.receive()).header
+    assert.equal(admitted.t, 'ready')
+    assert.equal(admitted.host, 'DSH', 'a blank alias must not expose the system hostname')
+    assert.deepEqual(admitted.timing, expected)
+    return { paired, device, key: pending.key }
+  }
+  const first = await pairDevice(prefs)
   console.log('PASS DSH ' + runtime.version + ': packaged init, access-file parsing, local approval and encrypted device preferences')
   const revoked = Promise.withResolvers()
   const client = new TunnelClient(phone, revoked.resolve)
@@ -203,7 +210,8 @@ try {
   assert.equal(catalog.value.groups[0].models[0].id, 'demo')
   const wrongMethod = { ...request('credentials/set'), url: '/api/models/catalog' }
   assert.equal((await (await client.fetch(wrongMethod)).json()).result.error.code, 'gateway/bad-request')
-  for (const denied of ['models/initializeDefaultModel', 'credentials/describe', 'terminal/create', 'cleanRemoteDevices/status', 'permissionPresets/set']) {
+  for (const denied of ['models/initializeDefaultModel', 'credentials/describe', 'terminal/create', 'cleanRemoteDevices/status',
+    'cleanRemoteDevices/revoke', 'cleanRemoteDevices/recover', 'permissionPresets/set']) {
     assert.equal((await invoke(denied)).error.code, 'remote-access/forbidden')
   }
   console.log('PASS encrypted DSH resource load + real ModelController; mutations and device administration denied')
@@ -226,9 +234,27 @@ try {
   assert.deepEqual(await pendingAction.promise, outcome)
   events.abort()
   console.log('PASS real SessionController + synthetic record, permission snapshot and synthetic approval rejection over the real events channel')
-  await local('revoke', { key: pending.key })
+  await local('revoke', { key: first.key, hostId: first.paired.hostId })
   assert.equal((await revoked.promise).t, 'revoked')
   assert.deepEqual((await local('status')).devices, [])
+  const second = await pairDevice({ authTimeoutSec: 20, retrySec: 8 })
+  updateVolatile(fiber.effectiveConfig.enabled, createVolatile(false))
+  ctx.emit('loader/volatile-update')
+  const offline = await local('status')
+  assert.equal(offline.state, 'off')
+  assert.equal(offline.devices.length, 1)
+  assert.equal(offline.devices[0].key, second.key)
+  const removed = await local('revoke', { key: second.key, hostId: offline.hostId })
+  assert.equal(removed.state, 'off')
+  assert.deepEqual(removed.devices, [])
+  await until(() => phone.signal.aborted)
+  updateVolatile(fiber.effectiveConfig.enabled, createVolatile(true))
+  ctx.emit('loader/volatile-update')
+  await until(async () => (await local('status')).link?.state === 'online')
+  const former = await connectDevice(second.paired, second.device, false)
+  assert.equal(former.t, 'rejected')
+  assert.equal(former.reason, 'unknown-device')
+  console.log('PASS local revocation while switched off; after re-enabling, prior authorization is rejected')
   await fiber.dispose()
   assert.equal(ctx.get('cleanRemoteDevices'), undefined)
   console.log('PASS active device revocation, service disposal')
