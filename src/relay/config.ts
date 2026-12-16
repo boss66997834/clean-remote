@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http'
 import { isIP } from 'node:net'
+import { validAccessKey } from '../protocol/access.ts'
 import { relayBase } from '../protocol/relay.ts'
 import type { RelayOptions } from './relay.ts'
 
@@ -22,7 +23,7 @@ export function relayConfig(env: NodeJS.ProcessEnv): { relay: RelayOptions; host
   const url = relayBase(env.RELAY_URL ?? '')
   if (!url) throw new ConfigurationError('RELAY_URL must be a public HTTPS or loopback HTTP base URL.')
   const accessKeys = (env.RELAY_ACCESS_KEYS ?? '').split(',').map(key => key.trim())
-  if (accessKeys.some(key => !/^[!-~]{32,}$/.test(key))) {
+  if (!accessKeys.every(validAccessKey)) {
     throw new ConfigurationError('RELAY_ACCESS_KEYS requires comma-separated keys of at least 32 printable ASCII characters without spaces.')
   }
   const host = env.HOST?.trim().toLowerCase() ?? '127.0.0.1'

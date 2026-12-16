@@ -1,18 +1,22 @@
 /** Desktop settings. The Host independently denies management calls from paired browsers. */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { PanelStatus, RelayTest } from '../plugin.ts'
+import { validAccessKey, type AccessSettings } from '../protocol/access.ts'
+import { base64url, randomBytes } from '../protocol/bytes.ts'
 import { Close } from '../protocol/close-codes.ts'
 import { relayBase } from '../protocol/relay.ts'
+import { timing, type Timing } from '../protocol/timing.ts'
 import TYPERT, { ACCESS_KEY_REF } from '../typert.ts'
 import { Devices } from './devices.tsx'
+import { canStart, readAccessDraft, type Operation } from './drafts.ts'
 import { dictionaries, NS, type Key } from './locale.ts'
 import { styles } from './styles.ts'
+import { Checks, Countdown, WaitSettings } from './waits.tsx'
 
 export const inject = ['slots', 'locale', 'remote', 'remote.credentials', 'configForms']
 const ENTRY = 'clean-remote'
-const KEY_PATTERN = /^[\x21-\x2b\x2d-\x7e]{32,}$/
 
-interface Settings { enabled: boolean; relay: string; hostName: string }
+interface Settings extends Partial<Timing> { enabled: boolean; relay: string; hostName: string }
 interface Snapshot {
   status: 'loading' | 'ready' | 'unavailable'
   value?: Settings
@@ -22,7 +26,7 @@ interface Snapshot {
 interface ConfigForm {
   getSnapshot(): Snapshot
   subscribe(listener: () => void): () => void
-  mutate(ops: { op: 'set'; path: [keyof Settings]; value: string | boolean }[], revision?: number): Promise<boolean>
+  mutate(ops: { op: 'set'; path: [keyof Settings]; value: string | boolean | number }[], revision?: number): Promise<boolean>
 }
 
 export type Result<T = PanelStatus> = Promise<{ ok: true; value: T } | { ok: false }>
@@ -84,15 +88,6 @@ function linkMessage(link: Running['link']): Key {
   }
 }
 
-function testMessage(result: RelayTest): Key {
-  if (result.state === 'unconfigured') return 'unconfigured'
-  if (result.state === 'unreachable') return 'testUnreachable'
-  if (result.link.state === 'online') return 'testAdmitted'
-  if (result.link.state === 'offline') return 'testNoConnection'
-  if (result.link.state === 'stopped') return 'testFailed'
-  return linkMessage(result.link)
-}
-
 function RemoteSettings(props: Props) {
   const { form, t } = props
   const subscribe = useCallback((listen: () => void) => form.subscribe(listen), [form])
@@ -100,7 +95,7 @@ function RemoteSettings(props: Props) {
   return (
     <div className="ff-selfhost">
       <style>{styles}</style>
-      <header><h2>{t('title')}</h2><p>{t('intro')}</p></header>
+      <header><h2><SectionIcon size={19} />{t('title')}</h2><p>{t('intro')}</p></header>
       {snapshot.status === 'loading' ? <p role="status">{t('loading')}</p>
         : snapshot.status !== 'ready' || !snapshot.value ? <p role="alert">{t('unavailable')}</p>
           : <Panel {...props} snapshot={snapshot} settings={snapshot.value} />}
@@ -109,18 +104,22 @@ function RemoteSettings(props: Props) {
 }
 
 interface Draft { relay: string; hostName: string; revision?: number }
-type Operation = 'save' | 'test' | 'switch' | 'device'
 function Panel({ form, service, credentials, t, settings, snapshot }: Props & { snapshot: Snapshot; settings: Settings }) {
   const [status, setStatus] = useState<PanelStatus>()
   const [statusFailed, setStatusFailed] = useState(false)
   const [key, setKey] = useState<KeyInfo | null>()
   const [refresh, setRefresh] = useState(0)
   const [busy, setBusy] = useState<Operation>()
+  const generation = useRef(0)
+  const [next, setNext] = useState<'testNext' | 'enableNext'>()
   const [error, setError] = useState<Key>()
   const [notice, setNotice] = useState<Key>()
   const [draft, setDraft] = useState<Draft>()
+  const [result, setResult] = useState<RelayTest>()
+  const selectFile = useRef<HTMLInputElement>(null)
+  const pending = useRef<AccessSettings | undefined>(undefined)
   const password = useRef<HTMLInputElement>(null)
-  const [keyDraft, setKeyDraft] = useState<'empty' | 'invalid' | 'valid'>('empty')
+  const [keyDraft, setKeyDraft] = useState<'empty' | 'invalid' | 'valid' | 'imported' | 'generated'>('empty')
   const { enabled } = settings
   const savedRelay = relayBase(settings.relay)
   const fields = draft ?? { relay: savedRelay ? settings.relay : '', hostName: settings.hostName, revision: snapshot.revision }
@@ -131,8 +130,8 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
   const configured = !!savedRelay && key?.configured === true
   const locked = !!busy || !snapshot.writable
   const requiresKey = changedRelay || !key?.configured
-  const canSave = !!relay && !!key && !locked && !conflict && dirty &&
-    (keyDraft === 'valid' ? key.writable : keyDraft === 'empty' && !requiresKey)
+  const canSave = !!relay && !!key && !locked && !conflict && dirty && keyDraft !== 'invalid' &&
+    (keyDraft === 'empty' ? !requiresKey : key.writable)
 
   useEffect(() => {
     let live = true
@@ -142,8 +141,8 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
 
   // The Host only publishes snapshots. Allow one read at a time and retire it on mutation or unmount.
   useEffect(() => {
-    if (!enabled) { setStatus(undefined); setStatusFailed(false); return }
-    if (busy) return
+    if (!enabled && busy !== 'test') { setStatus(undefined); setStatusFailed(false); return }
+    if (busy && busy !== 'test') return
     let live = true
     let timer: number | undefined
     const poll = async () => {
@@ -153,33 +152,62 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
       } catch {
         if (live) { setStatus(undefined); setStatusFailed(true) }
       }
-      if (live) timer = window.setTimeout(poll, 1000)
+      if (live) timer = window.setTimeout(poll, busy === 'test' ? 500 : 1000)
     }
     void poll()
     return () => { live = false; window.clearTimeout(timer) }
   }, [enabled, busy, service])
 
   const clearPassword = () => {
+    pending.current = undefined
     if (password.current) password.current.value = ''
     setKeyDraft('empty')
   }
-  const reset = () => { clearPassword(); setDraft(undefined); setError(undefined); setNotice(undefined) }
+  const reset = () => { clearPassword(); setDraft(undefined); setError(undefined); setNotice(undefined); setResult(undefined); setNext(undefined) }
   const edit = (change: Partial<Draft>) => {
+    setNext(undefined)
+    setResult(undefined)
     setNotice(undefined)
     setError(undefined)
     setDraft({ ...fields, ...change })
   }
-  const run = (operation: Operation, failure: Key, action: () => Promise<void>) => {
-    if (busy) return
+  const run = (operation: Operation, failure: Key, action: (current: () => boolean) => Promise<void>) => {
+    if (!canStart(busy, operation, enabled)) return
+    const id = ++generation.current
+    const current = () => id === generation.current
     setBusy(operation)
     setError(undefined)
     setNotice(undefined)
-    void action().catch(() => setError(failure)).finally(() => setBusy(undefined))
+    setResult(undefined)
+    void action(current).catch(() => { if (current()) setError(failure) }).finally(() => { if (current()) setBusy(undefined) })
   }
+  // File contents never enter React state, the URL, logs, or the config form.
+  // Selecting a file only prepares a draft. Saving is a separate user action.
+  const stage = (access: AccessSettings, kind: 'imported' | 'generated') => {
+    const current = form.getSnapshot()
+    if (!current.writable || current.value?.enabled !== false || current.revision !== fields.revision) return setError('changed')
+    clearPassword()
+    pending.current = access
+    setKeyDraft(kind)
+    edit({ relay: access.relay })
+  }
+  const loadFile = (file: File) => run('import', 'badFile', async () => {
+    if (enabled || !key?.writable) return
+    const access = await readAccessDraft(file, reset)
+    if (!access) return setError('badFile')
+    stage(access, 'imported')
+  })
+  const generate = () => run('import', 'copyKeyFailed', async () => {
+    if (enabled || !key?.writable || !relay || keyDraft !== 'empty') return
+    const accessKey = base64url(randomBytes(32))
+    await navigator.clipboard.writeText(accessKey)
+    stage({ relay, accessKey }, 'generated')
+  })
   const save = () => {
     if (!canSave || !relay || enabled) return
-    const accessKey = password.current?.value ?? ''
-    if ((accessKey || requiresKey) && (!key?.writable || !KEY_PATTERN.test(accessKey))) return setError('keyHint')
+    if (pending.current && pending.current.relay !== relay) return setError('keyChanged')
+    const accessKey = pending.current?.accessKey ?? password.current?.value ?? ''
+    if ((accessKey || requiresKey) && (!key?.writable || !validAccessKey(accessKey))) return setError('keyHint')
     clearPassword()
     run('save', 'saveFailed', async () => {
       const hostName = fields.hostName.trim()
@@ -203,6 +231,7 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
       }
       setDraft(undefined)
       setNotice('saved')
+      if (accessKey || changedRelay) setNext('testNext')
     })
   }
   const toggle = () => run('switch', 'saveFailed', async () => {
@@ -211,18 +240,34 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
     setStatusFailed(false)
     reset()
   })
-  const test = () => run('test', 'testFailed', async () => {
-    const message = testMessage(await unwrap(service.test()))
-    if (message === 'unconfigured') setKey(info => info && { ...info, configured: false })
-    if (message === 'testAdmitted' || message === 'linkConnecting') setNotice(message)
-    else setError(message)
+  const test = () => run('test', 'testFailed', async current => {
+    setNext(undefined)
+    const outcome = await unwrap(service.test())
+    if (!current() || snapshot.revision !== form.getSnapshot().revision) return
+    if (outcome.state === 'unconfigured') {
+      setKey(info => info && { ...info, configured: false })
+      return setError('unconfigured')
+    }
+    setResult(outcome)
+    if (!enabled && outcome.state === 'reached' && outcome.link.state === 'online') setNext('enableNext')
   })
+  const saveTiming = async (values: Timing, revision?: number): Promise<boolean> => {
+    if (busy || dirty || !snapshot.writable || form.getSnapshot().revision !== revision) return false
+    setBusy('waits')
+    try {
+      return await form.mutate([
+        { op: 'set', path: ['relayTimeoutSec'], value: values.relayTimeoutSec },
+        { op: 'set', path: ['authTimeoutSec'], value: values.authTimeoutSec },
+        { op: 'set', path: ['retrySec'], value: values.retrySec },
+      ], revision)
+    } catch { return false } finally { setBusy(undefined) }
+  }
   const act = (action: () => Result) => run('device', 'actionFailed', async () => {
     setStatus(await unwrap(action()))
     setStatusFailed(false)
   })
   const running = enabled && status?.state === 'on' ? status : undefined
-  const summary: Key = !enabled ? configured && !dirty ? 'disabled' : 'setup'
+  const summary: Key = !enabled ? next ?? (configured && !dirty ? 'disabled' : 'setup')
     : statusFailed ? 'statusFailed' : running ? linkMessage(running.link)
       : status?.state === 'failed' ? 'failed' : status?.state === 'off' ? 'unconfigured' : 'linkConnecting'
   const retry = enabled && (status?.state === 'failed' || (running && ['offline', 'refused', 'replaced'].includes(running.link.state)))
@@ -232,32 +277,59 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
         <div className="row">
           <div className="grow">
             {t('enabled')}
-            <p role="status" className={summary === 'linkOnline' ? 'notice' : undefined}>{t(summary)}</p>
+            <p role="status" className={summary === 'linkOnline' ? 'notice' : undefined}>{t(summary)}{' '}
+              {running?.link.state === 'offline' && <Countdown deadline={running.link.retryAt} label="retryIn" t={t} />}
+              {running?.link.state === 'connecting' && <Countdown deadline={running.link.deadline} label="checking" t={t} />}
+            </p>
           </div>
           {retry && <button type="button" disabled={!!busy} onClick={() => act(() => service.retry())}>{t('retry')}</button>}
           <button type="button" role="switch" aria-checked={enabled} aria-label={t('enabled')}
-            disabled={locked || (!enabled && (dirty || !configured))} onClick={toggle} />
+            disabled={!snapshot.writable || !canStart(busy, 'switch', enabled) || (!enabled && (dirty || !configured))} onClick={toggle} />
         </div>
         <div className="stack">
           {enabled ? <div><bdi>{savedRelay}</bdi>{settings.hostName && <> · <bdi>{settings.hostName}</bdi></>}<p>{t('editHint')}</p></div>
             : <>
+              <div className="stack setup">
+                <div className="actions">
+                  <input hidden type="file" ref={selectFile} accept=".json,application/json" onChange={event => {
+                    const file = event.currentTarget.files?.[0]
+                    event.currentTarget.value = ''
+                    if (file) loadFile(file)
+                  }} />
+                  <button type="button" disabled={locked || !key?.writable || conflict} onClick={() => selectFile.current?.click()}>{t('import')}</button>
+                  <span>{t('manual')}</span>
+                </div>
+                <p>{t('importHint')}</p>
+                <details><summary>{t('howTo')}</summary>
+                  <p>{t('howToHint')}</p>
+                  <code dir="ltr">node package/lib/relay.js init --url https://relay.example.org/remote/ --dir "$HOME/.clean-remote"</code>
+                  <p>{t('howToTransfer')}</p>
+                  <p>{t('advancedHint')}</p>
+                  <button type="button" disabled={locked || !key?.writable || !relay || conflict || keyDraft !== 'empty' || !requiresKey}
+                    onClick={generate}>{t('generate')}</button>
+                </details>
+              </div>
               <label className="field">{t('relay')}
                 <input type="url" autoComplete="off" spellCheck={false} placeholder={t('relayExample')}
                   disabled={locked} value={fields.relay} aria-invalid={!!fields.relay && !relay}
                   onChange={event => { clearPassword(); edit({ relay: event.currentTarget.value }) }} />
                 <span>{t(fields.relay && !relay ? 'invalidRelay' : 'relayHint')}</span>
               </label>
-              <label className="field">{t('accessKey')}
+              {keyDraft === 'imported' || keyDraft === 'generated' ? <div className="stack">
+                <p role="status" className="notice">{t(keyDraft === 'imported' ? 'imported' : 'generated')}</p>
+                <strong><bdi dir="ltr">{relay}</bdi></strong>
+                {key?.configured && <p>{t('replace')}</p>}
+              </div> : <label className="field">{t('accessKey')}
                 <input type="password" autoComplete="new-password" spellCheck={false} ref={password}
                   disabled={locked || !key?.writable} aria-invalid={keyDraft === 'invalid'}
                   onChange={event => {
                     const value = event.currentTarget.value
-                    setKeyDraft(!value ? 'empty' : KEY_PATTERN.test(value) ? 'valid' : 'invalid')
+                    setKeyDraft(!value ? 'empty' : validAccessKey(value) ? 'valid' : 'invalid')
                     edit({})
                   }} />
                 <span>{t(key && !key.writable ? 'keyReadOnly' : keyDraft !== 'empty' ? 'keyHint'
                   : changedRelay && key?.configured ? 'keyChanged' : key?.configured ? 'keySet' : 'keyHint')}</span>
-              </label>
+              </label>}
               <label className="field">{t('hostName')}
                 <input type="text" autoComplete="off" maxLength={64} placeholder={t('hostPlaceholder')}
                   disabled={locked} value={fields.hostName} onChange={event => edit({ hostName: event.currentTarget.value })} />
@@ -271,23 +343,26 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
           {!busy && conflict && error !== 'changed' && <p role="alert">{t('changed')}</p>}
           {relay?.startsWith('http:') && <p>{t('loopback')}</p>}
           <div className="actions">
-            {!enabled && <button type="button" className="primary" disabled={!canSave} onClick={save}>{t(busy === 'save' ? 'saving' : 'save')}</button>}
-            <button type="button" disabled={!!busy || dirty || !configured} onClick={test}>{t(busy === 'test' ? 'testing' : 'test')}</button>
+            {!enabled && <button type="button" className={canSave ? 'primary' : undefined} disabled={!canSave} onClick={save}>{t(busy === 'save' ? 'saving' : keyDraft === 'imported' || keyDraft === 'generated' ? 'confirmSave' : 'save')}</button>}
+            <button type="button" className={next === 'testNext' ? 'primary' : undefined} disabled={!!busy || dirty || !configured} onClick={test}>{t(busy === 'test' ? 'testing' : 'test')}</button>
             {dirty && <button type="button" disabled={!!busy} onClick={reset}>{t('cancel')}</button>}
           </div>
           {busy === 'test' && <progress aria-label={t('testing')} />}
+          {(result || (busy === 'test' && status?.check)) && <Checks result={result} progress={busy === 'test' ? status?.check : undefined} t={t} />}
           {notice && <p role="status" className="notice">{t(notice)}</p>}
           {error && error !== 'actionFailed' && <p role="alert">{t(error)}</p>}
         </div>
       </section>
       {error === 'actionFailed' && <p role="alert">{t(error)}</p>}
-      <Devices key={running?.hostId} status={running} service={service} act={act} busy={!!busy} t={t} />
+      <Devices key={running?.hostId} status={running} service={service} act={act} busy={!canStart(busy, 'device', enabled)} t={t} />
+      <WaitSettings saved={timing(settings)} revision={snapshot.revision} disabled={locked || dirty} saving={busy === 'waits'} save={saveTiming} t={t} />
     </>
   )
 }
 
-function SectionIcon({ owner: { size } }: { owner: { size: number } }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" aria-hidden="true">
+// The DSH renderer spreads SettingsSectionIconOwnerProps onto the component.
+function SectionIcon({ size = 16 }: { size?: number; active?: boolean }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M12 16H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2M9 16v4m-4 0h7" />
     <rect x="15" y="9" width="7" height="12" rx="1.5" /><path d="M18 18.5h1" />
   </svg>

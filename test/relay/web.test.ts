@@ -16,6 +16,7 @@ test('the relay serves the loader page for every page path below its own, its fi
   await writeFile(join(dir, 'icon.svg'), '<svg/>')
   await writeFile(join(dir, 'licenses.txt'), 'synthetic license')
   await writeFile(join(dir, 'constructor'), 'not public')
+  for (const name of ['relay.env', 'clean-remote.access.json']) await writeFile(join(dir, name), 'not public')
   const server = createServer()
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
@@ -54,6 +55,7 @@ test('the relay serves the loader page for every page path below its own, its fi
   // The interface comes from the Host through the Service Worker, never from the relay; nothing outside its path is the relay's.
   for (const path of [
     `/remote/h/${HOST_ID}/app/`, '/remote/h/short/', '/remote/index.html', '/remote/../package.json', '/remote/lib/relay.js',
+    '/remote/relay.env', '/remote/clean-remote.access.json', '/remote/%72elay.env', '/remote/clean-remote.access.json?download',
     '/', '/sw.js', '/healthz', `/h/${HOST_ID}/`, '/remote/constructor', '/remote/__proto__', '/remote/toString', '/remote/loader.js',
   ]) {
     assert.equal((await fetch(origin + path)).status, 404, path)

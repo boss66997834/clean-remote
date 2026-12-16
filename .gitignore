@@ -1,9 +1,14 @@
 node_modules/
 lib/
 *.tgz
-.env
-.env.*
+*.env
+*.env.*
 !.env.example
+*.access*.json
+*.tmp
+*.pfx
+*.p12
+*.zip
 *.pem
 *.key
 .dsh/

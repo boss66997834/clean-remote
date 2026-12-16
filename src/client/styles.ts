@@ -5,7 +5,7 @@ export const styles = `
   color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; overflow-wrap: anywhere;
 }
 .ff-selfhost :is(h2, h3, p) { margin: 0 }
-.ff-selfhost h2 { font-size: 18px; line-height: 28px; font-weight: 500 }
+.ff-selfhost h2 { display: flex; gap: 8px; align-items: center; font-size: 18px; line-height: 28px; font-weight: 500 }
 .ff-selfhost h3 { font-size: 13px; font-weight: 500; margin-bottom: 8px }
 .ff-selfhost p { font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary) }
 .ff-selfhost h2 + p { margin-top: 6px }
@@ -51,6 +51,18 @@ export const styles = `
 .ff-selfhost :is(.danger, [role=alert]), .ff-selfhost .field input[aria-invalid=true] + span { color: var(--dsw-alias-state-error-primary) }
 .ff-selfhost progress { width: 100%; height: 4px; accent-color: var(--dsw-alias-brand-primary) }
 .ff-selfhost svg { max-width: 100%; height: auto }
+.ff-selfhost .setup { padding-bottom: 12px; border-bottom: .5px solid var(--dsw-alias-border-l2) }
+.ff-selfhost .setup .actions span, .ff-selfhost .wait-input span { color: var(--dsw-alias-label-secondary); font-size: 13px }
+.ff-selfhost summary { cursor: pointer; color: var(--dsw-alias-state-business-primary); font-size: 13px }
+.ff-selfhost details > * + * { margin-top: 8px }
+.ff-selfhost code { display: block; user-select: text; padding: 8px 10px; border-radius: 8px; font-size: 12px; background: var(--dsw-alias-bg-layer-1) }
+.ff-selfhost .wait-input { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums }
+.ff-selfhost .wait-input input { width: 78px; text-align: end }
+.ff-selfhost .waits button[aria-pressed=true] { color: var(--dsw-alias-state-business-primary); border-color: currentColor }
+.ff-selfhost .wait-input input[aria-invalid=true] { border-color: var(--dsw-alias-state-error-primary) }
+.ff-selfhost .checks { display: grid; gap: 4px }
+.ff-selfhost .checks strong { color: var(--dsw-alias-label-primary); margin-inline-end: 8px; font-weight: 500 }
+.ff-selfhost [role=timer] { font-variant-numeric: tabular-nums }
 @media (hover: hover) {
   .ff-selfhost button:not([role=switch]):enabled:hover { background: var(--dsw-alias-interactive-bg-hover) }
   .ff-selfhost button.primary:enabled:hover { background: var(--dsw-alias-button-primary-hover) }

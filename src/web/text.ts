@@ -27,6 +27,8 @@ const zh = {
   },
   hostOffline: '电脑不在线。请确认电脑已开机、DSH 正在运行且已在 clean-remote 中允许远程访问。',
   connectFailed: '连接中断或超时。请检查网络，在电脑上重新生成配对链接。',
+  authenticating: '等待电脑回复认证请求，剩余 {seconds} 秒',
+  timingNotSaved: '未能保存等待时间设置。本页仍会使用新设置。',
   connecting: '正在连接“{name}”…', waitingOffline: '“{name}”不在线，{seconds} 秒后重试', waitingLost: '连接已断开，{seconds} 秒后重连',
   retry: '立即重试', back: '返回', update: '有新版本可用。', reload: '重新加载',
   noServiceWorker: '此浏览器不支持远程访问，请换用其他浏览器或退出无痕模式。',
@@ -61,12 +63,18 @@ const en: typeof zh = {
   },
   hostOffline: 'The computer is offline. Check that it is on, DSH is running and access is enabled in clean-remote.',
   connectFailed: 'Connection interrupted or timed out. Check your network and create a new pairing link on the computer.',
+  authenticating: 'Waiting for the computer to authenticate this device. {seconds} s remaining',
+  timingNotSaved: 'Could not save the new wait times. They still apply on this page.',
   connecting: 'Connecting to "{name}"…', waitingOffline: '"{name}" is offline. Retrying in {seconds} s', waitingLost: 'Disconnected. Reconnecting in {seconds} s',
   retry: 'Retry now', back: 'Back', update: 'A new version is available.', reload: 'Reload',
   noServiceWorker: 'This browser does not support remote access. Use another browser or leave private browsing.',
 }
 
-export const text = navigator.language.toLowerCase().startsWith('zh') ? zh : en
+export const textFor = (language: string): typeof zh => language.toLowerCase().startsWith('zh') ? zh : en
 
 export const fill = (template: string, values: Record<string, string | number>): string =>
   template.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? ''))
+
+/** Use the deadline rather than counting ticks: background tabs can miss many seconds. */
+export const fillWait = (template: string, until: number, name = ''): string =>
+  fill(template, { name, seconds: Math.max(0, Math.ceil((until - Date.now()) / 1000)) })

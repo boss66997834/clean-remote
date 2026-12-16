@@ -7,6 +7,8 @@ import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import z from '@deepseek-ai/schemastery'
 import { HostStore } from './devices/store.ts'
+import { validAccessKey } from './protocol/access.ts'
+import { DEFAULT_TIMING, MAX_WAIT, MIN_TIMEOUT, timing, type Timing } from './protocol/timing.ts'
 import { createHostAdapter, type DshServices } from './host/adapter.ts'
 import { relayBase } from './protocol/relay.ts'
 import { probe, type Admission, type LinkState } from './relay-link/link.ts'
@@ -28,17 +30,21 @@ declare module '@deepseek-ai/cordis' {
 interface Route { readonly relay: string; credential(): Promise<Admission> }
 export type RelayTest =
   | { readonly state: 'unconfigured' }
-  | { readonly state: 'unreachable' }
+  | { readonly state: 'unreachable'; readonly reason: 'timeout' | 'network' | 'http' }
   | { readonly state: 'reached'; readonly link: LinkState }
-export type PanelStatus =
+export interface CheckProgress { readonly stage: 'http' | 'socket'; readonly deadline: number }
+export type PanelStatus = { readonly check?: CheckProgress } & (
   | { readonly state: 'off' }
   | { readonly state: 'failed' }
-  | ({ readonly state: 'on' } & RemoteAccessStatus)
+  | ({ readonly state: 'on' } & RemoteAccessStatus))
 
 const Config = z.object({
   enabled: z.boolean().default(false).volatile(),
   relay: z.string().default('').volatile(),
   hostName: z.string().default('').volatile(),
+  relayTimeoutSec: z.natural().min(MIN_TIMEOUT).max(MAX_WAIT).default(DEFAULT_TIMING.relayTimeoutSec).volatile(),
+  authTimeoutSec: z.natural().min(MIN_TIMEOUT).max(MAX_WAIT).default(DEFAULT_TIMING.authTimeoutSec).volatile(),
+  retrySec: z.natural().min(0).max(MAX_WAIT).default(DEFAULT_TIMING.retrySec).volatile(),
 })
 
 // The key is bound to the complete relay URL, including a reverse proxy's path.
@@ -50,7 +56,7 @@ function routeFor(address: string, secret: string | undefined): Route | undefine
   try { record = JSON.parse(secret) } catch { return undefined }
   if (!record || typeof record !== 'object' || !('relay' in record) || record.relay !== relay || !('accessKey' in record)) return undefined
   const { accessKey } = record
-  if (typeof accessKey !== 'string' || !/^[\x21-\x2b\x2d-\x7e]{32,}$/.test(accessKey)) return undefined
+  if (!validAccessKey(accessKey)) return undefined
   return { relay, credential: async () => ({ credential: { accessKey } }) }
 }
 
@@ -70,6 +76,8 @@ export default class CleanRemoteDevices extends TypertRemoteService {
   private store?: { relay: string; open: Promise<HostStore> }
   private testing: Promise<RelayTest> | undefined
   private probeController: AbortController | undefined
+  private check: CheckProgress | undefined
+  private active: { relay: string; hostName: string } | undefined
   private access: RemoteAccess | undefined
 
   constructor(ctx: Context, config: Schemastery.TypeT<typeof Config>) {
@@ -87,7 +95,13 @@ export default class CleanRemoteDevices extends TypertRemoteService {
       if (hmr === undefined) start()
       else hmr.executing.exit(start)
     })
-    ctx.on('loader/volatile-update', restart)
+    ctx.on('loader/volatile-update', () => {
+      // Timing-only edits apply to the next wait. Keep the current Peer,
+      // in-flight operations, and outstanding invitations alive.
+      if (this.active && config.enabled.get() && this.active.relay === relayBase(config.relay.get())
+        && this.active.hostName === config.hostName.get()) return
+      restart()
+    })
     ctx.on('credentials/reference-updated', ref => ref === ACCESS_KEY_REF && restart())
     restart()
     ctx.effect(() => () => {
@@ -100,8 +114,9 @@ export default class CleanRemoteDevices extends TypertRemoteService {
   @Remote
   async status(): Promise<PanelStatus> {
     await this.settled
-    if (this.access) return { state: 'on', ...this.access.status() }
-    return { state: this.failed ? 'failed' : 'off' }
+    const progress = this.check ? { check: this.check } : {}
+    if (this.access) return { state: 'on', ...this.access.status(), ...progress }
+    return { state: this.failed ? 'failed' : 'off', ...progress }
   }
 
   @Remote
@@ -119,6 +134,7 @@ export default class CleanRemoteDevices extends TypertRemoteService {
     const controller = this.probeController = new AbortController()
     this.testing = this.testRelay(controller.signal).finally(() => {
       this.probeController = undefined
+      this.check = undefined
       this.testing = undefined
     })
     return this.testing
@@ -128,15 +144,24 @@ export default class CleanRemoteDevices extends TypertRemoteService {
     await this.settled
     const route = await this.route()
     if (!route) return { state: 'unconfigured' }
-    const ok = await fetch(new URL('healthz', route.relay), {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), redirect: 'error', credentials: 'omit',
-    }).then(async response => { await response.body?.cancel(); return response.ok }, () => false)
-    if (!ok) return { state: 'unreachable' }
+    const timeoutMs = this.timing().relayTimeoutSec * 1000
+    this.check = { stage: 'http', deadline: Date.now() + timeoutMs }
+    const deadline = AbortSignal.timeout(timeoutMs)
+    try {
+      const response = await fetch(new URL('healthz', route.relay), {
+        signal: AbortSignal.any([signal, deadline]), redirect: 'error', credentials: 'omit', cache: 'no-store',
+      })
+      await response.body?.cancel()
+      if (!response.ok) return { state: 'unreachable', reason: 'http' }
+    } catch {
+      return { state: 'unreachable', reason: deadline.aborted ? 'timeout' : 'network' }
+    }
     if (signal.aborted || this.disposed) return { state: 'reached', link: { state: 'stopped' } }
     // A second registration would displace the running Host. Prefer its live result.
     if (this.access) return { state: 'reached', link: this.access.status().link }
     const { identity } = await this.openStore(route.relay)
-    return { state: 'reached', link: await probe({ ...route, identity }, signal) }
+    this.check = { stage: 'socket', deadline: Date.now() + timeoutMs }
+    return { state: 'reached', link: await probe({ ...route, identity }, signal, timeoutMs) }
   }
 
   @Remote
@@ -177,9 +202,17 @@ export default class CleanRemoteDevices extends TypertRemoteService {
     return routeFor(relay, (await this.dsh.credentials.resolve(ACCESS_KEY_REF))?.value)
   }
 
+  private timing(): Timing {
+    return timing({
+      relayTimeoutSec: this.config.relayTimeoutSec.get(), authTimeoutSec: this.config.authTimeoutSec.get(),
+      retrySec: this.config.retrySec.get(),
+    })
+  }
+
   private async restart(): Promise<void> {
     this.access?.stop()
     this.access = undefined
+    this.active = undefined
     if (this.store) await this.store.open.then(store => store.flush(), () => {})
     this.failed = false
     if (this.disposed || !this.config.enabled.get()) return
@@ -190,11 +223,13 @@ export default class CleanRemoteDevices extends TypertRemoteService {
       if (this.disposed) return
       const access = new RemoteAccess({
         adapter: createHostAdapter(this.dsh), store, ...route,
+        timing: () => this.timing(),
         hostName: this.config.hostName.get().trim().slice(0, 64) || hostname(),
         warn: message => this.logger.warn(message),
       })
       access.start()
       this.access = access
+      this.active = { relay: route.relay, hostName: this.config.hostName.get() }
     } catch {
       this.logger.warn('Remote access could not start. Check the relay configuration and local identity storage.')
       this.failed = true

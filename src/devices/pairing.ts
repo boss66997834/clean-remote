@@ -8,6 +8,7 @@ import { newInvite, pairingCode, verifyAuth, type AuthFrame, type AuthReply } fr
 import { equalBytes, utf8 } from '../protocol/bytes.ts'
 import type { Channel } from '../protocol/channel.ts'
 import { Close } from '../protocol/close-codes.ts'
+import { deviceTiming, type DeviceTiming } from '../protocol/timing.ts'
 import type { Device, HostStore } from './store.ts'
 
 export interface PairingOptions {
@@ -65,7 +66,10 @@ export class Pairing {
   }
 
   /** The admitted device once `ready` was sent; undefined once the channel was refused and closed. */
-  async admit(channel: Channel, hostName: string): Promise<Device | undefined> {
+  async admit(channel: Channel, hostName: string, timing?: () => DeviceTiming): Promise<Device | undefined> {
+    // Read again after manual confirmation: a preference might have changed
+    // while the owner compared codes. Do not send any other Host settings.
+    const ready = () => channel.send({ t: 'ready', host: hostName, ...timing && { timing: deviceTiming(timing()) } })
     const deadline = setTimeout(() => channel.close(Close.timeout, 'no device authentication'), this.#options.authMs)
     let auth: AuthFrame | undefined
     try {
@@ -81,7 +85,7 @@ export class Pairing {
     }
     const known = this.#store.device(auth.key)
     if (known !== undefined) {
-      channel.send({ t: 'ready', host: hostName })
+      ready()
       return known
     }
     if (auth.invite === undefined) return refuse(channel, 'unknown-device')
@@ -94,7 +98,7 @@ export class Pairing {
     if (answer !== 'approved') return answer === 'closed' ? undefined : refuse(channel, answer)
     const device = { key: auth.key, name, pairedAt: new Date().toISOString() }
     await this.#store.add(device)
-    channel.send({ t: 'ready', host: hostName })
+    ready()
     return device
   }
 

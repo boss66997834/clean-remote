@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { createServer } from 'node:http'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -43,8 +44,8 @@ async function setup(t: TestContext) {
       secret = value
       transaction.run(true, () => root.emit('credentials/reference-updated', ACCESS_KEY_REF))
     },
-    async load(enabled?: boolean, url = relay) {
-      const fiber = await transaction.run(true, () => root.plugin(Devices, { enabled, relay: url, hostName: 'Test computer' }))
+    async load(enabled?: boolean, url = relay, settings: Record<string, unknown> = {}) {
+      const fiber = await transaction.run(true, () => root.plugin(Devices, { enabled, relay: url, hostName: 'Test computer', ...settings }))
       const service = root.get('cleanRemoteDevices') as InstanceType<Plugin['default']>
       assert.ok(service)
       return { fiber, service }
@@ -60,6 +61,42 @@ test('local management: seven methods, disabled by default, no identity until ne
   assert.deepEqual(await service.test(), { state: 'unconfigured' })
   await assert.rejects(service.createInvite(), /not running/)
   assert.deepEqual(await readdir(home), [])
+})
+
+test('DSH schema exposes whole-second defaults and rejects out-of-range timing writes', () => {
+  const config = Devices.Config({})
+  assert.equal(config.relayTimeoutSec.get(), 10)
+  assert.equal(config.authTimeoutSec.get(), 20)
+  assert.equal(config.retrySec.get(), 0)
+  for (const change of [{ relayTimeoutSec: 2 }, { retrySec: -1 }, { retrySec: 121 }, { authTimeoutSec: 3.9 }, { authTimeoutSec: 121 }]) {
+    assert.throws(() => Devices.Config(change))
+  }
+})
+
+test('diagnostics expose only the HTTP deadline, distinguish a bad response and stop when the service is disposed', async t => {
+  const { load, update } = await setup(t)
+  const server = createServer((_req, response) => { if (respond) response.writeHead(503).end() })
+  let respond = true
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const relay = `http://127.0.0.1:${(server.address() as { port: number }).port}/`
+  update(JSON.stringify({ relay, accessKey: ACCESS_KEY }))
+  const { service, fiber } = await load(false, relay, { relayTimeoutSec: 3 })
+  assert.deepEqual(await service.test(), { state: 'unreachable', reason: 'http' })
+  respond = false
+  const start = Date.now()
+  const check = service.test()
+  await until(async () => !!(await service.status()).check, 'health progress')
+  const progress = (await service.status()).check!
+  assert.deepEqual(Object.keys(progress).sort(), ['deadline', 'stage'])
+  assert.equal(progress.stage, 'http')
+  assert.ok(progress.deadline >= start + 3000 && progress.deadline <= Date.now() + 3000)
+  assert.deepEqual(await check, { state: 'unreachable', reason: 'timeout' })
+  const interrupted = service.test()
+  await until(async () => !!(await service.status()).check, 'second probe')
+  await fiber.dispose()
+  await interrupted
+  assert.equal((await service.status()).check, undefined)
 })
 
 test('do not forward stale, unbound, malformed or short credentials; cleanly rotate and stop', async t => {

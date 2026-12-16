@@ -4,8 +4,8 @@ import { ChannelClosed } from '../protocol/channel.ts'
 import { Close } from '../protocol/close-codes.ts'
 import { appPath, hostPath, parseHostPath, type BridgeRequest, type BridgeResponse, type FetchMessage, type RemoteTunnel } from './bridge.ts'
 import { HostLink, pair, Refused, type HostLinkState } from './connection.ts'
-import { forgetHost, pairedHost, pairedHosts, rememberHost, type PairedHost } from './hosts.ts'
-import { fill, text } from './text.ts'
+import { forgetHost, pairedHost, pairedHosts, rememberHost, rememberTiming, type PairedHost } from './hosts.ts'
+import { fill, fillWait, textFor } from './text.ts'
 
 type Child = Node | string | false | undefined
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
@@ -14,6 +14,7 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEle
   return element
 }
 
+const text = textFor(navigator.language)
 const base = new URL(document.baseURI)
 const main = document.querySelector('main')!
 const page = new AbortController()
@@ -21,11 +22,14 @@ const live = h('div', { role: 'status', className: 'sr' })
 const bar = h('div', { id: 'bar', hidden: true })
 const banner = h('div', { id: 'banner', hidden: true, role: 'status' })
 const nav = h('nav', { hidden: true })
+let ticker: ReturnType<typeof setInterval> | undefined
+let startTimer: ReturnType<typeof setTimeout> | undefined
 document.body.prepend(nav)
 document.body.append(live, bar, banner)
 document.documentElement.lang = text.lang
 document.title = text.title
 addEventListener('pagehide', () => page.abort(), { once: true })
+page.signal.addEventListener('abort', () => { clearInterval(ticker); clearTimeout(startTimer) }, { once: true })
 // A restored page has already disposed its tunnel. Reload only its GET entry, never a pairing request.
 addEventListener('pageshow', event => { if (event.persisted) location.reload() })
 
@@ -36,6 +40,7 @@ const button = (label: string, action: () => void): HTMLButtonElement => h('butt
 function show(title: string, ...children: Child[]): void {
   nav.hidden = true
   banner.hidden = true
+  clearInterval(ticker)
   clearTimeout(startTimer)
   const heading = h('h1', { textContent: title, tabIndex: -1 })
   main.replaceChildren(h('div', { className: 'card' },
@@ -44,6 +49,15 @@ function show(title: string, ...children: Child[]): void {
     h('footer', {}, note(text.intro), h('a', { href: 'licenses.txt', target: '_blank', rel: 'noopener noreferrer', textContent: text.licenses })),
   ))
   heading.focus({ preventScroll: true })
+}
+
+function countdown(message: HTMLElement, template: string, until: number, name = ''): void {
+  const tick = (): void => {
+    const value = fillWait(template, until, name)
+    if (value !== message.textContent) message.textContent = value
+  }
+  tick()
+  ticker = setInterval(tick, 1000)
 }
 
 function failure(error: unknown): string {
@@ -129,12 +143,13 @@ function showPairingForm(link: PairingLink): void {
     started = true
     const abort = (): void => controller.abort()
     page.signal.addEventListener('abort', abort, { once: true })
-    show(text.pairing, cancel)
+    const wait = h('p')
+    show(text.pairing, wait, cancel)
     try {
       const host = await pair(link, name.value.trim() || deviceName(), code => {
         show(text.confirmTitle, h('p', { className: 'code', dir: 'ltr', role: 'status' }, `${code.slice(0, 3)} ${code.slice(3)}`), note(text.confirmHint), cancel)
         live.textContent = `${text.confirmTitle} ${code.split('').join(' ')}`
-      }, signal)
+      }, signal, until => countdown(wait, text.authenticating, until))
       if (signal.aborted) return
       show(text.paired)
       try { await rememberHost(host) } catch { return show(text.storage, back()) }
@@ -169,7 +184,7 @@ async function openHost(hostId: string): Promise<void> {
   if (updating) navigator.serviceWorker.addEventListener('controllerchange', () => notice(text.update), { once: true, signal })
   const link = new HostLink(host, state => status(host, link, state))
   installBridge(link, signal)
-  signal.addEventListener('abort', () => { clearInterval(ticker); clearTimeout(startTimer); link.stop() }, { once: true })
+  signal.addEventListener('abort', () => link.stop(), { once: true })
   document.addEventListener('visibilitychange', () => { if (!document.hidden) link.check() }, { signal })
   addEventListener('online', () => link.check(), { signal })
   link.start()
@@ -244,8 +259,6 @@ function installBridge(link: HostLink, lifetime: AbortSignal): void {
   navigator.serviceWorker.startMessages()
 }
 
-let ticker: ReturnType<typeof setInterval> | undefined
-let startTimer: ReturnType<typeof setTimeout> | undefined
 function status(host: PairedHost, link: HostLink, state: HostLinkState): void {
   clearInterval(ticker)
   clearTimeout(startTimer)
@@ -258,6 +271,9 @@ function status(host: PairedHost, link: HostLink, state: HostLinkState): void {
     return
   }
   if (state.state === 'connected') {
+    void rememberTiming(host, state.timing).catch(() => {
+      if (!page.signal.aborted && banner.hidden) notice(text.timingNotSaved, false)
+    })
     const connection = h('span', { textContent: frame?.dataset.ready ? fill(text.connected, { name: state.host }) : text.starting })
     live.textContent = connection.textContent
     nav.replaceChildren(connection, back(text.list))
@@ -285,20 +301,17 @@ function status(host: PairedHost, link: HostLink, state: HostLinkState): void {
   }
   if (frame) frame.inert = true
   const message = h('span')
-  const tick = (): void => {
-    const value = state.state === 'connecting' ? fill(text.connecting, { name: host.name })
-      : state.state === 'paused' ? (state.offline ? text.hostOffline : text.paused)
-        : fill(state.offline ? text.waitingOffline : text.waitingLost, { name: host.name, seconds: Math.max(0, Math.ceil((state.retryAt - Date.now()) / 1000)) })
-    if (value !== message.textContent) message.textContent = value
-  }
-  tick()
-  if (state.state === 'waiting') ticker = setInterval(tick, 1000)
-  live.textContent = message.textContent
-  const controls = [message, ...state.state === 'connecting' ? [] : [button(text.retry, () => link.retry())], back(text.leave)]
+  const canRetry = state.state === 'waiting' || state.state === 'paused'
+  const controls = [message, ...canRetry ? [button(text.retry, () => link.retry())] : [], back(text.leave)]
   if (frame) {
     bar.replaceChildren(...controls)
     bar.hidden = false
   } else show(host.name, ...controls)
+  if (state.state === 'authenticating') countdown(message, text.authenticating, state.until)
+  else if (state.state === 'waiting') countdown(message, state.offline ? text.waitingOffline : text.waitingLost, state.retryAt, host.name)
+  else if (state.state === 'paused') message.textContent = state.offline ? text.hostOffline : text.paused
+  else message.textContent = fill(text.connecting, { name: host.name })
+  live.textContent = message.textContent
 }
 
 function notice(message: string, allowReload = true): void {

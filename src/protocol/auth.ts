@@ -6,6 +6,7 @@
  */
 import { base64url, concat, fromBase64url, randomBytes, utf8 } from './bytes.ts'
 import { PROTOCOL } from './constants.ts'
+import { DEFAULT_TIMING, deviceTiming, type DeviceTiming } from './timing.ts'
 
 const AUTH_CONTEXT = utf8(`${PROTOCOL} device-auth\0`)
 const CODE_CONTEXT = utf8(`${PROTOCOL} pairing-code\0`)
@@ -27,7 +28,7 @@ export type AuthFrame = {
 /** The Host's answers to `auth`. Only `ready` lets the device send exchanges; `rejected` and `revoked` are followed by close. */
 export type AuthReply =
   | { readonly t: 'pending'; readonly host: string }
-  | { readonly t: 'ready'; readonly host: string }
+  | { readonly t: 'ready'; readonly host: string; readonly timing?: DeviceTiming }
   | { readonly t: 'rejected'; readonly reason: 'unknown-device' | 'invalid-invite' | 'declined' | 'timeout' }
   | { readonly t: 'revoked' }
 
@@ -67,22 +68,33 @@ export interface PairingLink {
   /** The Host's Noise static public key, pinned for every later connection. */
   readonly hostKey: Uint8Array
   readonly invite: string
+  readonly timing?: DeviceTiming
 }
 
 export const newInvite = (): string => base64url(randomBytes(16))
 
 /** The link a device opens to pair: the relay's base URL (see `relayBase`), the rest in the fragment, which browsers never send. */
-export function formatPairingLink(relay: string, { hostId, hostKey, invite }: PairingLink): string {
-  return `${relay}#${hostId}.${base64url(hostKey)}.${invite}`
+export function formatPairingLink(relay: string, { hostId, hostKey, invite, timing }: PairingLink): string {
+  const { authTimeoutSec, retrySec } = deviceTiming(timing)
+  // Preserve the original link byte-for-byte for default settings. Custom
+  // hints stay in the fragment; they are neither authority nor a credential.
+  const hint = authTimeoutSec === DEFAULT_TIMING.authTimeoutSec && retrySec === 0 ? '' : `.w${authTimeoutSec}-${retrySec}`
+  return `${relay}#${hostId}.${base64url(hostKey)}.${invite}${hint}`
 }
 
 export function parsePairingLink(fragment: string): PairingLink | undefined {
-  const [hostId, hostKey, invite, ...rest] = fragment.replace(/^#/, '').split('.')
+  if (fragment.length > 128) return undefined
+  const [hostId, hostKey, invite, hint, ...rest] = fragment.replace(/^#/, '').split('.')
+  if (!hostId || !hostKey || !invite || rest.length) return undefined
   try {
-    const link = { hostId: hostId!, hostKey: fromBase64url(hostKey!), invite: invite! }
-    return rest.length === 0 && fromBase64url(link.hostId).length === 32 && link.hostKey.length === 32 && fromBase64url(link.invite).length === 16
-      ? link
-      : undefined
+    const link = { hostId, hostKey: fromBase64url(hostKey), invite }
+    if (fromBase64url(hostId).length !== 32 || link.hostKey.length !== 32 || fromBase64url(invite).length !== 16) return undefined
+    if (hint === undefined) return link
+    const match = /^w([1-9]\d{0,2})-(0|[1-9]\d{0,2})$/.exec(hint)
+    if (!match) return undefined
+    const timing = deviceTiming({ authTimeoutSec: Number(match[1]), retrySec: Number(match[2]) })
+    if (hint !== `w${timing.authTimeoutSec}-${timing.retrySec}`) return undefined
+    return { ...link, timing }
   } catch {
     return undefined
   }

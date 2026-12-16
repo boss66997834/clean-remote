@@ -1,3 +1,5 @@
+import type { DeviceTiming } from '../protocol/timing.ts'
+
 /**
  * The computers this browser is paired with through this relay, in IndexedDB.
  * Each has its own device key, generated non-extractable: page scripts can
@@ -11,6 +13,7 @@ export interface PairedHost {
   readonly name: string
   readonly device: CryptoKeyPair
   readonly pairedAt: string
+  readonly timing?: DeviceTiming
 }
 
 const STORE = 'hosts'
@@ -45,3 +48,19 @@ export const pairedHosts = (): Promise<PairedHost[]> => run('readonly', store =>
 export const pairedHost = (hostId: string): Promise<PairedHost | undefined> => run('readonly', store => store.get(hostId) as IDBRequest<PairedHost | undefined>)
 export const rememberHost = async (host: PairedHost): Promise<void> => { await run('readwrite', store => store.put(host)) }
 export const forgetHost = async (hostId: string): Promise<void> => { await run('readwrite', store => store.delete(hostId)) }
+
+/** Update in one transaction. A late ready must never recreate a forgotten key or replace a new pairing. */
+export async function rememberTiming(host: PairedHost, timing: DeviceTiming): Promise<void> {
+  await run('readwrite', store => {
+    const request = store.openCursor(host.hostId)
+    request.onsuccess = () => {
+      const cursor = request.result
+      if (!cursor) return
+      const current: PairedHost = cursor.value
+      if (current.pairedAt !== host.pairedAt) return
+      if (current.timing?.authTimeoutSec === timing.authTimeoutSec && current.timing.retrySec === timing.retrySec) return
+      cursor.update({ ...current, timing })
+    }
+    return request
+  })
+}

@@ -24,6 +24,9 @@ test('built settings module loads once, disposes old registrations, and stays ab
   await import(new URL('../lib/client.js', import.meta.url).href)
   assert.ok(plugin)
   let mounts = 0, locales = 0
+  type IconElement = { type: string; props: Record<string, unknown> }
+  type Icon = (props: { size: number; active: boolean }) => IconElement
+  let icon: Icon | undefined
   const entries = new Set<string>()
   const context = {
     locale: { register: () => { locales++; return () => { locales-- } }, bind: () => () => 'title' },
@@ -39,7 +42,11 @@ test('built settings module loads once, disposes old registrations, and stays ab
     configForms: { get: (id: string) => { assert.equal(id, 'clean-remote'); return {} } },
     slots: {
       inject: (_: string, register: () => void) => register(),
-      register: (e: { name: string; id: string }) => { assert.equal(e.id, 'clean-remote'); entries.add(e.name) },
+      register: (e: { name: string; id: string }, component: Icon) => {
+        assert.equal(e.id, 'clean-remote')
+        if (e.name === 'settings.section.icon') icon = component
+        entries.add(e.name)
+      },
     },
     inject(_: string[], register: (c: unknown) => void) {
       register(context)
@@ -57,6 +64,16 @@ test('built settings module loads once, disposes old registrations, and stays ab
   assert.equal(locales, 1)
   assert.equal(mounts, 1)
   assert.deepEqual([...entries], ['settings.section', 'settings.section.icon'])
+  // DSH 0.3 spreads owner props on the component. An exception here causes
+  // the renderer to retire this icon while leaving the settings page active.
+  assert.ok(icon)
+  for (const size of [16, 20]) {
+    const element: IconElement = icon({ size, active: size === 16 })
+    assert.equal(element.type, 'svg')
+    assert.equal(element.props.width, size)
+    assert.equal(element.props.height, size)
+    assert.equal(element.props.stroke, 'currentColor')
+  }
   await second!()
   assert.equal(entries.size + locales + mounts, 0)
 })

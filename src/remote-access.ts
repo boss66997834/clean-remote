@@ -13,6 +13,7 @@ import { Channel, type SocketLike } from './protocol/channel.ts'
 import { Close } from './protocol/close-codes.ts'
 import { prologue } from './protocol/noise.ts'
 import { relayBase } from './protocol/relay.ts'
+import type { Timing } from './protocol/timing.ts'
 import { RelayLink, type Admission, type LinkState } from './relay-link/link.ts'
 
 export interface RemoteAccessOptions {
@@ -28,6 +29,8 @@ export interface RemoteAccessOptions {
   /** The link, the invite, the pending list, the devices or their connections changed. */
   readonly onChange?: () => void
   readonly pairing?: PairingOptions
+  /** Read at the beginning of each wait, never used to replay a request. */
+  readonly timing?: () => Timing
 }
 
 export interface RemoteAccessStatus {
@@ -64,6 +67,7 @@ export class RemoteAccess {
       relay,
       credential: () => options.credential(),
       identity: options.store.identity,
+      timing: options.timing,
       accept: socket => void this.#serve(socket).catch(() => options.warn('Device connection ended unexpectedly')),
       onState: state => {
         // The settings page says what to do; why stays in the log.
@@ -107,7 +111,9 @@ export class RemoteAccess {
   createInvite(): string {
     const { identity } = this.#options.store
     const { secret } = this.#pairing.invite()
-    this.#inviteLink = formatPairingLink(this.#relay, { hostId: identity.hostId, hostKey: identity.noise.publicKey, invite: secret })
+    this.#inviteLink = formatPairingLink(this.#relay, {
+      hostId: identity.hostId, hostKey: identity.noise.publicKey, invite: secret, timing: this.#options.timing?.(),
+    })
     this.#changed()
     return this.#inviteLink
   }
@@ -141,7 +147,7 @@ export class RemoteAccess {
     this.#channels.add(channel)
     channel.signal.addEventListener('abort', () => this.#channels.delete(channel), { once: true })
     try {
-      const device = await this.#pairing.admit(channel, this.#options.hostName)
+      const device = await this.#pairing.admit(channel, this.#options.hostName, this.#options.timing)
       if (device === undefined || channel.signal.aborted) return
       if (this.#stopped || !this.#options.store.device(device.key)) return channel.close(Close.forbidden, 'unavailable')
       this.#options.store.seen(device.key, new Date().toISOString()).catch(() => this.#options.warn('Could not persist device activity'))

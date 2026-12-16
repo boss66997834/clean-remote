@@ -1,6 +1,6 @@
 /** Run inside Node from a DSH installation. No profile, real models, saved credentials or external addresses. */
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire, registerHooks } from 'node:module'
@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseEnv } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 
 const root = process.argv[2] ? resolve(process.argv[2]) : fileURLToPath(new URL('../', import.meta.url))
@@ -57,10 +58,20 @@ try {
   const { prologue } = await import('../src/protocol/noise.ts')
   const { RELAY_PATHS } = await import('../src/protocol/relay.ts')
   const { TunnelClient } = await import('../src/protocol/tunnel.ts')
-  const key = randomBytes(32).toString('base64url')
   await new Promise((done, fail) => server.once('error', fail).listen(0, '127.0.0.1', done))
   const url = `http://127.0.0.1:${server.address().port}/smoke/`
-  relay = new Relay({ url, accessKeys: [key] })
+  const privateDir = join(home, 'relay')
+  const initialized = spawnSync(process.execPath, [join(root, 'lib/relay.js'), 'init', '--url', url, '--dir', privateDir, '--no-start'], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, timeout: 8000, encoding: 'utf8',
+  })
+  assert.equal(initialized.status, 0, 'packaged relay init failed')
+  const { parseAccessFile } = await import('../src/protocol/access.ts')
+  const { relayConfig } = await import('../src/relay/config.ts')
+  const transfer = parseAccessFile(await readFile(join(privateDir, 'clean-remote.access.json'), 'utf8'))
+  assert.ok(transfer && transfer.relay === url)
+  assert.ok(!(initialized.stdout + initialized.stderr).includes(transfer.accessKey))
+  // Server reads its environment, Host reads the separately exported credential.
+  relay = new Relay(relayConfig(parseEnv(await readFile(join(privateDir, 'relay.env'), 'utf8'))).relay)
   const serve = webClient(join(root, 'lib/web'), url)
   server.on('request', (req, res) => void serve(req, res))
   server.on('upgrade', (req, connection, head) => relay.upgrade(req, connection, head) || connection.destroy())
@@ -88,7 +99,7 @@ try {
   await mount('dsh-host-frontend-static', { distIndex })
   ctx.provide('credentials', { resolve: async ref => {
     assert.equal(ref, 'FF_CLEAN_REMOTE_KEY')
-    return { value: JSON.stringify({ relay: url, accessKey: key }) }
+    return { value: JSON.stringify(transfer) }
   } })
   // Real DSH settings controller with a deliberately offline model catalogue.
   ctx.provide('llm', { listProviders: () => [{ id: 'fixture', name: 'Local test' }],
@@ -124,7 +135,8 @@ try {
     await end
   }, { home })
   ctx.typert.register(TYPERT)
-  const fiber = await ctx.plugin(Plugin, { enabled: true, relay: url, hostName: 'Test host' })
+  const prefs = { authTimeoutSec: 35, retrySec: 9 }
+  const fiber = await ctx.plugin(Plugin, { enabled: true, relay: url, hostName: 'Test host', relayTimeoutSec: 15, ...prefs })
   const devices = ctx.get('cleanRemoteDevices')
   assert.ok(devices)
   await until(async () => (await devices.status()).link?.state === 'online')
@@ -143,6 +155,7 @@ try {
   }
   const { invite } = await local('createInvite')
   const paired = auth.parsePairingLink(new URL(invite.link).hash)
+  assert.deepEqual(paired.timing, prefs)
   socket = new WebSocket(url.replace('http:', 'ws:') + RELAY_PATHS.connect + paired.hostId)
   await new Promise((done, fail) => {
     socket.addEventListener('message', e => JSON.parse(e.data).t === 'open' ? done() : fail(new Error('not paired')), { once: true })
@@ -156,10 +169,22 @@ try {
   const pending = (await local('status')).pending[0]
   assert.equal(pending.code, await auth.pairingCode(phone.hash))
   await local('decide', { key: pending.key, approved: true })
-  assert.equal((await phone.receive()).header.t, 'ready')
-  console.log('PASS DSH ' + runtime.version + ': Typert credentials fixture, local approval and encrypted device admission')
+  const admitted = (await phone.receive()).header
+  assert.equal(admitted.t, 'ready')
+  assert.deepEqual(admitted.timing, prefs)
+  console.log('PASS DSH ' + runtime.version + ': packaged init, access-file parsing, local approval and encrypted device preferences')
   const revoked = Promise.withResolvers()
   const client = new TunnelClient(phone, revoked.resolve)
+  const { createVolatile, updateVolatile } = dsh('@deepseek-ai/cosmokit')
+  updateVolatile(fiber.effectiveConfig.retrySec, createVolatile(0))
+  updateVolatile(fiber.effectiveConfig.authTimeoutSec, createVolatile(20))
+  ctx.emit('loader/volatile-update')
+  const refreshed = await local('createInvite')
+  assert.equal(auth.parsePairingLink(new URL(refreshed.invite.link).hash).timing, undefined)
+  assert.equal(refreshed.devices[0].connections, 1)
+  await local('cancelInvite')
+  await client.ping()
+  console.log('PASS timing-only configuration update preserves the established encrypted connection')
   const page = await client.fetch({ method: 'GET', url: '/', headers: { 'accept-encoding': 'gzip' } })
   assert.equal(page.status, 200)
   const shell = gunzipSync(await page.arrayBuffer()).toString()

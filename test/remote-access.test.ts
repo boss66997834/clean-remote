@@ -115,6 +115,26 @@ test('pair with an invite and the owner\'s approval, work, reconnect, and lose a
   assert.deepEqual(after.reply, { t: 'rejected', reason: 'unknown-device' })
 })
 
+test('custom waits reach a new phone and reset on the next authenticated reconnect without interrupting a live Peer', async t => {
+  const relay = await startRelay(t)
+  const values = { relayTimeoutSec: 8, authTimeoutSec: 32, retrySec: 7 }
+  const { access } = await startHost(t, relay, { timing: () => values })
+  await until(() => access.status().link.state === 'online', 'registration')
+  const link = parsePairingLink(new URL(access.createInvite()).hash)!
+  const device = await generateDeviceKey()
+  assert.deepEqual(link.timing, { authTimeoutSec: 32, retrySec: 7 })
+  const first = await connectDevice(relay, link, device, link.invite)
+  await until(() => access.status().pending.length === 1, 'confirmation')
+  access.decide(access.status().pending[0]!.key, true)
+  assert.deepEqual((await first.channel.receive()).header.timing, link.timing)
+  values.authTimeoutSec = 20
+  values.retrySec = 0
+  const again = await connectDevice(relay, link, device)
+  assert.deepEqual(again.reply.timing, { authTimeoutSec: 20, retrySec: 0 })
+  assert.ok(!first.channel.signal.aborted)
+  assert.equal(access.status().devices[0]?.connections, 2)
+})
+
 test('an invite admits one device; strangers, declined and unanswered devices are turned away', async t => {
   const relay = await startRelay(t)
   const { access } = await startHost(t, relay, { pairing: { approvalMs: 100 } })

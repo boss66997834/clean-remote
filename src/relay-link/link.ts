@@ -3,10 +3,11 @@ import type { HostIdentity } from '../devices/store.ts'
 import type { SocketLike } from '../protocol/channel.ts'
 import { Close } from '../protocol/close-codes.ts'
 import { PROTOCOL } from '../protocol/constants.ts'
+import type { Timing } from '../protocol/timing.ts'
 import { parseControl, relayBase, RELAY_PATHS, signRegistration, type RelayCredential } from '../protocol/relay.ts'
 
 export type LinkState =
-  | { readonly state: 'connecting' }
+  | { readonly state: 'connecting'; readonly deadline: number }
   | { readonly state: 'online' }
   | { readonly state: 'offline'; readonly reason: string; readonly retryAt: number }
   | { readonly state: 'refused'; readonly code: number; readonly reason: string }
@@ -24,10 +25,11 @@ export interface RelayLinkOptions {
   readonly pongMs?: number
   readonly backoffMs?: readonly number[]
   readonly registerMs?: number
+  readonly timing?: () => Timing
 }
 
 export class RelayLink {
-  readonly #options: Required<RelayLinkOptions>
+  readonly #options: Required<Omit<RelayLinkOptions, 'timing'>> & Pick<RelayLinkOptions, 'timing'>
   #control?: WebSocket
   readonly #opening = new Set<WebSocket>()
   #timer?: ReturnType<typeof setTimeout>
@@ -53,10 +55,12 @@ export class RelayLink {
 
   #connect(): void {
     if (this.#stopped) return
-    this.#options.onState({ state: 'connecting' })
+    const timing = this.#options.timing?.()
+    const timeout = timing ? timing.relayTimeoutSec * 1000 : this.#options.registerMs
+    this.#options.onState({ state: 'connecting', deadline: Date.now() + timeout })
     const control = this.#control = new WebSocket(this.#url(RELAY_PATHS.host))
     let phase: 'new' | 'signing' | 'sent' | 'online' | 'ping' = 'new'
-    this.#timer = setTimeout(() => this.#retry('registration timed out'), this.#options.registerMs)
+    this.#timer = setTimeout(() => this.#retry('registration timed out'), timeout)
     const heartbeat = (): void => {
       clearTimeout(this.#timer)
       phase = 'online'
@@ -118,7 +122,8 @@ export class RelayLink {
     this.#drop()
     if (this.#stopped) return
     const delays = this.#options.backoffMs
-    const delay = delays[Math.min(this.#failures++, delays.length - 1)]!
+    const fixed = this.#options.timing?.().retrySec
+    const delay = fixed ? fixed * 1000 : delays[Math.min(this.#failures++, delays.length - 1)]!
     this.#timer = setTimeout(() => this.#connect(), delay)
     this.#options.onState({ state: 'offline', reason, retryAt: Date.now() + delay })
   }
