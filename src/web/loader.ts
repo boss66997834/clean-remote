@@ -170,7 +170,8 @@ async function openHost(hostId: string): Promise<void> {
   const host = await pairedHost(hostId)
   if (!host) return location.replace('?list')
   const { signal } = page
-  document.title = `${host.name} · ${text.title}`
+  // Keep even old paired names out of browser history and tab previews.
+  document.title = text.title
   show(fill(text.connecting, { name: host.name }), back(text.cancel))
   const updating = navigator.serviceWorker.controller !== null
   try {

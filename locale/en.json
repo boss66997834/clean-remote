@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "clean-remote",
-    "description": "Continue DSH sessions through your own relay. Open Settings → clean-remote to import, test and pair. Off by default. Only pair your own trusted devices. Derivative author and maintainer: 天下粮仓."
+    "description": "I will never operate a public relay or sell memberships. I share clean-remote freely as open source.\nUse your own relay. Open Settings → clean-remote to import, test and pair. Off by default. Only pair your own trusted devices. Derivative author and maintainer: 天下粮仓."
   }
 }

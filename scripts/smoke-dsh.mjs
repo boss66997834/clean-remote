@@ -136,7 +136,7 @@ try {
   }, { home })
   ctx.typert.register(TYPERT)
   const prefs = { authTimeoutSec: 35, retrySec: 9 }
-  const fiber = await ctx.plugin(Plugin, { enabled: true, relay: url, hostName: 'Test host', relayTimeoutSec: 15, ...prefs })
+  const fiber = await ctx.plugin(Plugin, { enabled: true, relay: url, relayTimeoutSec: 15, ...prefs })
   const devices = ctx.get('cleanRemoteDevices')
   assert.ok(devices)
   await until(async () => (await devices.status()).link?.state === 'online')
@@ -171,6 +171,7 @@ try {
   await local('decide', { key: pending.key, approved: true })
   const admitted = (await phone.receive()).header
   assert.equal(admitted.t, 'ready')
+  assert.equal(admitted.host, 'DSH', 'a blank alias must not expose the system hostname')
   assert.deepEqual(admitted.timing, prefs)
   console.log('PASS DSH ' + runtime.version + ': packaged init, access-file parsing, local approval and encrypted device preferences')
   const revoked = Promise.withResolvers()

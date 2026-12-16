@@ -159,8 +159,8 @@ test('bundled foreground init serves loopback, accepts a signed registration wit
   child.stdout.on('data', chunk => { logs += chunk })
   const signal = AbortSignal.timeout(5000)
   const [startup] = await once(child.stdout, 'data', { signal })
-  const { address, port } = JSON.parse(String(startup).slice(String(startup).indexOf('{')))
-  assert.equal(address, '127.0.0.1')
+  const { port } = JSON.parse(String(startup).slice(String(startup).indexOf('{')))
+  assert.ok(!String(startup).includes('127.0.0.1') && !String(startup).includes(relay))
   const access = parseAccessFile(read(accessPath))!
   const base = `http://127.0.0.1:${port}/remote/`
   assert.equal(await (await fetch(`${base}healthz`, { signal })).text(), 'ok')

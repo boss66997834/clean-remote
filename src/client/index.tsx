@@ -7,7 +7,6 @@ import { Close } from '../protocol/close-codes.ts'
 import { relayBase } from '../protocol/relay.ts'
 import { timing, type Timing } from '../protocol/timing.ts'
 import TYPERT, { ACCESS_KEY_REF } from '../typert.ts'
-import { About } from './about.tsx'
 import { Devices } from './devices.tsx'
 import { canStart, readAccessDraft, type Operation } from './drafts.ts'
 import { dictionaries, NS, type Key } from './locale.ts'
@@ -100,7 +99,6 @@ function RemoteSettings(props: Props) {
       {snapshot.status === 'loading' ? <p role="status">{t('loading')}</p>
         : snapshot.status !== 'ready' || !snapshot.value ? <p role="alert">{t('unavailable')}</p>
           : <Panel {...props} snapshot={snapshot} settings={snapshot.value} />}
-      <About t={t} />
     </div>
   )
 }

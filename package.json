@@ -1,6 +1,6 @@
 {
   "name": "@ff-workcli/clean-remote",
-  "version": "0.1.0-beta.3",
+  "version": "0.1.0-rc.1",
   "author": "天下粮仓",
   "private": true,
   "description": "Use your own relay to reach DeepSeek Harness from a paired browser. No hosted fallback.",
@@ -45,6 +45,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "build": "node scripts/build.ts",
+    "docs:sync": "node scripts/project-details.mjs --write",
     "test": "node --test --test-timeout=20000 \"test/**/*.test.ts\"",
     "check": "npm run typecheck && npm run build && npm test",
     "verify:release": "node scripts/verify-release.mjs",

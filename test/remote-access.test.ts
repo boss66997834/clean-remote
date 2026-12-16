@@ -77,7 +77,7 @@ test('pair with an invite and the owner\'s approval, work, reconnect, and lose a
   assert.equal(access.status().invite, undefined, 'the invite was used up')
   assert.ok(access.decide(request!.key, true))
   const first = await pairing
-  assert.deepEqual(first.reply, { t: 'pending', host: 'Lab PC' })
+  assert.deepEqual(first.reply, { t: 'pending', host: 'DSH' }, 'do not disclose a custom alias before approval')
   assert.equal(first.code, request!.code, 'both screens show the same code')
   assert.deepEqual((await first.channel.receive()).header, { t: 'ready', host: 'Lab PC' })
 
@@ -171,7 +171,7 @@ test('stopping disconnects every device, including one still waiting for approva
 
   const next = parsePairingLink(new URL(access.createInvite()).hash)!
   const waiting = await connectDevice(relay, next, await generateDeviceKey(), next.invite)
-  assert.deepEqual(waiting.reply, { t: 'pending', host: 'Lab PC' })
+  assert.deepEqual(waiting.reply, { t: 'pending', host: 'DSH' })
   access.stop()
   for (const { channel } of [connected, waiting]) {
     await assert.rejects(channel.receive(), (error: ChannelClosed) => error.code === Close.normal)

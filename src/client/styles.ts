@@ -63,12 +63,6 @@ export const styles = `
 .ff-selfhost .checks { display: grid; gap: 4px }
 .ff-selfhost .checks strong { color: var(--dsw-alias-label-primary); margin-inline-end: 8px; font-weight: 500 }
 .ff-selfhost [role=timer] { font-variant-numeric: tabular-nums }
-.ff-selfhost .about summary { color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px }
-.ff-selfhost .about summary:focus-visible, .ff-selfhost .doc-text:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px }
-.ff-selfhost .doc-text {
-  max-height: min(45vh, 360px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
-  font-size: 13px; line-height: 21px; user-select: text; color: var(--dsw-alias-label-secondary);
-}
 @media (hover: hover) {
   .ff-selfhost button:not([role=switch]):enabled:hover { background: var(--dsw-alias-interactive-bg-hover) }
   .ff-selfhost button.primary:enabled:hover { background: var(--dsw-alias-button-primary-hover) }

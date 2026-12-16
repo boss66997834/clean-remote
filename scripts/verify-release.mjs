@@ -8,6 +8,7 @@ import { dirname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
 import { parseAccessFile } from '../src/protocol/access.ts'
+import { projectDetails } from './project-details.mjs'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const read = path => readFileSync(join(root, path), 'utf8')
@@ -18,7 +19,7 @@ const tar = process.platform === 'win32' ? 'tar.exe' : 'tar'
 const expected = [
   'package.json', 'cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'LICENSE', 'README.md', 'UPSTREAM.md',
   'SECURITY.md', 'CONTRIBUTING.md', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md',
-  'docs/SELF-HOST.md', 'docs/EN.md', 'docs/VERIFICATION.md', 'lib/THIRD_PARTY_LICENSES.txt',
+  'docs/SELF-HOST.md', 'docs/EN.md', 'docs/TECHNICAL-HISTORY.md', 'docs/VERIFICATION.md', 'lib/THIRD_PARTY_LICENSES.txt',
   ...['index', 'typert', 'client', 'relay'].map(name => `lib/${name}.js`),
   ...['index.html', 'loader.js', 'loader.css', 'sw.js', 'preamble.js', 'manifest.webmanifest', 'icon.svg', 'licenses.txt'].map(name => `lib/web/${name}`),
 ].sort()
@@ -33,11 +34,12 @@ function run(exe, args, options = {}) {
 const privatePath = /(?:^|\/)(?:(?:node_modules|\.dsh)(?:\/|$)|(?:.*\.access[^/]*\.json|.*\.env(?:\..+)?|state\.json|.*\.(?:pem|key|pfx|p12|log|tgz|zip|map))$)/i
 const sensitive = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|\b(?:npm_[\w-]{34,}|gh[pous]_[\w-]{30,}|AKIA[0-9A-Z]{16})\b|\b(?:https?|wss?):\/\/[^\s/@]+:[^\s/@]+@[^\s/]+\.[^\s/]+|[A-Za-z]:[\\/]Users[\\/]|\/home\/[^/\s]+\/\.ssh\//
 const forbiddenLabels = /\u5185\u90e8|\u79d8\u5bc6|\u673a\u5bc6|\u7edd\u5bc6|\u5bc6\u7ea7|\u6d89\u5bc6|\u4fdd\u5bc6/
+const localPath = /\b[A-Za-z]:[\\/](?![\\/])[^\s:]+[\\/]|\/(?:Users|home)\/[^/\s]+\/|\bfile:\/\/\/|\b(?:AppData|Desktop)[\\/](?:Local|Roaming)[\\/]/i
 function inspectText(path, text) {
   if (forbiddenLabels.test(path + '\n' + text) || text.startsWith('\uFEFF') || text.includes('\0')) throw new Error(`Review encoding or labels: ${path}`)
   // One historical negative-test URL deliberately contains placeholder userinfo.
   const checked = text.replaceAll('https://user:secret@example.edu/', '')
-  if (sensitive.test(checked) || /^\s*RELAY_ACCESS_KEYS=[A-Za-z0-9_-]{32,}/m.test(text)
+  if (sensitive.test(checked) || localPath.test(checked) || /^\s*RELAY_ACCESS_KEYS=[A-Za-z0-9_-]{32,}/m.test(text)
     || /"(?:accessKey|privateKey|noise)"\s*:\s*"[^"\r\n]{32,}"/.test(text)) throw new Error(`Possible private data: ${path}`)
   if (path !== '.env.example' && privatePath.test(path)) throw new Error('Private file in distribution or Git history')
 }
@@ -49,6 +51,18 @@ function checkHistory() {
   }
   const git = (...args) => run('git', ['-c', 'core.quotepath=false', ...args]).toString('utf8')
   assert.equal(git('rev-parse', '--is-shallow-repository').trim(), 'false', 'Review history from a full clone')
+  // Scope the identity rule to our own commits; keep independent contributors' credits.
+  const identities = git('log', '--all', '--format=%an%x00%ae%n%cn%x00%ce').trim().split('\n')
+  const maintainer = `${pkg.author}\0maintainer@users.invalid`
+  if (process.env.CLEAN_REMOTE_MAINTAINER_ONLY === '1') {
+    assert.ok(identities.length > 0 && identities.every(item => item === maintainer), 'Check all public author and committer fields')
+  }
+  for (const identity of identities) {
+    const [name, email] = identity.split('\0')
+    if (email === 'maintainer@users.invalid' || name === pkg.author) {
+      assert.ok(name === pkg.author && email === 'maintainer@users.invalid', 'Check the maintainer public identity')
+    }
+  }
   const tracked = git('ls-files', '-z').split('\0').filter(Boolean)
   for (const path of tracked) {
     assert.ok(lstatSync(join(root, path)).isFile(), 'Only regular source files may be tracked')
@@ -101,13 +115,23 @@ assert.ok(mit.includes(`Copyright (c) 2026 ${pkg.author} (modifications and addi
 assert.ok(mit.includes('Permission is hereby granted, free of charge') && mit.includes('THE SOFTWARE IS PROVIDED "AS IS"'))
 const readme = read('README.md')
 assert.ok(readme.includes(pkg.author))
+assert.ok(readme.includes('作为独立 DSH 插件发布') && readme.includes('docs/TECHNICAL-HISTORY.md'))
+assert.ok(read('docs/TECHNICAL-HISTORY.md').includes('packages/dsh-remote-access'))
+assert.ok(readme.includes(projectDetails()), 'Refresh the plugin page with npm run docs:sync')
+assert.ok(readme.includes(mit.trim()), 'The plugin page must preserve the full license')
+for (const [language, file] of [['zh', 'README.md'], ['en', 'docs/EN.md']]) {
+  const opening = JSON.parse(read(`locale/${language}.json`)).meta.description.split('\n')[0]
+  assert.ok(JSON.parse(read(`locale/${language}.json`)).meta.description.includes(pkg.author), 'Missing public author credit')
+  assert.ok(opening && read(file).startsWith(`**${opening}**\n`), `Inconsistent introduction: ${language}`)
+}
 for (const heading of ['取用记录', 'MIT 许可', '第三方声明', '版本变更', '参与贡献']) {
-  const paragraph = readme.split(`\n## ${heading}\n`)[1]?.split('\n## ')[0]
+  const paragraph = readme.split(`\n### ${heading}\n`)[1]?.split('\n### ')[0]
   assert.ok(paragraph && paragraph.trim().length > 60, `Missing local detail: ${heading}`)
 }
 for (const marker of ['a43a4d424c9d25668589dfe94a3871318ce299ff', 'Permission is hereby granted, free of charge',
   'Christophe Diederichs', '0.1.0-beta.1', 'git diff --check']) {
-  assert.ok(read('lib/client.js').includes(marker), `Missing embedded document: ${marker}`)
+  assert.ok(readme.includes(marker), `Missing plugin detail: ${marker}`)
+  assert.ok(!read('lib/client.js').includes(marker), 'Project documents must stay out of Settings')
 }
 assert.match(read('cordis.patch.yml'), /id: clean-remote\n\s+name: '@ff-workcli\/clean-remote'\n\s+config:\n\s+enabled: false\s*$/)
 checkHistory()
@@ -143,7 +167,10 @@ try {
   const web = read('lib/web/licenses.txt')
   assert.ok(web.includes(license) && web.includes(read('LICENSE')) && web.includes(read('THIRD_PARTY_NOTICES.md')))
   const components = [...license.matchAll(/^(\S+) ([\d.]+) \(/gm)]
-  assert.equal(components.length, 17, 'Review changed dependency licenses')
+  const reviewed = ['b4a', 'blake2b', 'blake2b-wasm', 'chacha20-universal', 'nanoassert', 'noise-handshake',
+    'sha256-universal', 'sha256-wasm', 'sha512-universal', 'sha512-wasm', 'siphash24', 'sodium-javascript',
+    'sodium-universal', 'uqr', 'ws', 'xsalsa20', 'zod']
+  assert.deepEqual(components.map(([, name]) => name).sort(), reviewed.sort(), 'Review changed dependency licenses')
   for (const [, name, version] of components) assert.equal(lock.packages[`node_modules/${name}`]?.version, version)
   for (const language of ['zh', 'en']) assert.equal(JSON.parse(read(`locale/${language}.json`)).meta.title, 'clean-remote')
   const cli = join(base, pkg.bin['clean-remote-relay'])

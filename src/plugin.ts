@@ -1,13 +1,13 @@
 /** One self-hosted endpoint per installation. No implicit relay or cloud login. */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
-import { hostname } from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import z from '@deepseek-ai/schemastery'
 import { HostStore } from './devices/store.ts'
 import { validAccessKey } from './protocol/access.ts'
+import { DEFAULT_HOST_LABEL } from './protocol/constants.ts'
 import { DEFAULT_TIMING, MAX_WAIT, MIN_TIMEOUT, timing, type Timing } from './protocol/timing.ts'
 import { createHostAdapter, type DshServices } from './host/adapter.ts'
 import { relayBase } from './protocol/relay.ts'
@@ -224,7 +224,7 @@ export default class CleanRemoteDevices extends TypertRemoteService {
       const access = new RemoteAccess({
         adapter: createHostAdapter(this.dsh), store, ...route,
         timing: () => this.timing(),
-        hostName: this.config.hostName.get().trim().slice(0, 64) || hostname(),
+        hostName: this.config.hostName.get().trim().slice(0, 64) || DEFAULT_HOST_LABEL,
         warn: message => this.logger.warn(message),
       })
       access.start()

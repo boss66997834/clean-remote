@@ -8,6 +8,7 @@ import { newInvite, pairingCode, verifyAuth, type AuthFrame, type AuthReply } fr
 import { equalBytes, utf8 } from '../protocol/bytes.ts'
 import type { Channel } from '../protocol/channel.ts'
 import { Close } from '../protocol/close-codes.ts'
+import { DEFAULT_HOST_LABEL } from '../protocol/constants.ts'
 import { deviceTiming, type DeviceTiming } from '../protocol/timing.ts'
 import type { Device, HostStore } from './store.ts'
 
@@ -91,7 +92,8 @@ export class Pairing {
     if (auth.invite === undefined) return refuse(channel, 'unknown-device')
     if (!this.#redeem(auth.invite)) return refuse(channel, 'invalid-invite')
     const name = auth.name ?? ''
-    channel.send({ t: 'pending', host: hostName })
+    // The invite is not yet an approval. Only a ready device receives the custom alias.
+    channel.send({ t: 'pending', host: DEFAULT_HOST_LABEL })
     const code = await pairingCode(channel.hash)
     if (channel.signal.aborted) return undefined
     const answer = await this.#ask(channel, auth.key, name, code)

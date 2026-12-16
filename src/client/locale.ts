@@ -2,8 +2,6 @@ export const NS = 'settings.clean-remote'
 
 const zh = {
   locale: 'zh-CN', title: 'clean-remote',
-  about: '关于与许可', derivativeAuthor: '衍生版作者与维护者', upstream: '取用记录', mit: 'MIT 许可',
-  notices: '第三方声明', changes: '版本变更', contributing: '参与贡献',
   intro: '通过自己的中继，在手机或其他电脑的浏览器中使用这台电脑上的 DSH。只允许你信任的设备连接。',
   loading: '正在读取设置…', unavailable: '无法读取设置。请检查插件是否已启用。',
   readOnly: '当前设置为只读。', retry: '重试', cancel: '取消',
@@ -32,7 +30,7 @@ const zh = {
   keySet: '已配置。留空保留原密钥，输入新密钥可替换。', keyChanged: '地址有变更，请重新输入该中继的密钥。',
   keyUnavailable: '无法读取凭据状态。请重试。', keyReadOnly: '凭据库当前为只读。',
   keyFailed: '密钥未能保存。请核对中继地址并重新输入密钥。',
-  hostName: '电脑名称', hostPlaceholder: '留空使用本机名称',
+  hostName: '电脑别名', hostPlaceholder: '留空显示 DSH，建议使用不含个人信息的名称',
   editHint: '关闭远程访问后可修改设置。关闭会断开当前连接。',
   save: '保存设置', saved: '设置已保存。', saving: '正在保存…', saveFailed: '保存失败，请核对设置后重试。',
   changed: '设置已在别处更改，请取消编辑后重新填写。',
@@ -63,8 +61,6 @@ const zh = {
 
 const en: typeof zh = {
   locale: 'en', title: 'clean-remote',
-  about: 'About and licenses', derivativeAuthor: 'Derivative author and maintainer', upstream: 'Provenance (Chinese)', mit: 'MIT license',
-  notices: 'Third-party notices (Chinese)', changes: 'Changelog (Chinese)', contributing: 'Contributing (Chinese)',
   intro: 'Use DSH on this computer from a phone or another browser through your own relay. Only allow devices you trust.',
   loading: 'Loading settings…', unavailable: 'Settings are unavailable. Check that the plugin is enabled.',
   readOnly: 'These settings are read-only.', retry: 'Retry', cancel: 'Cancel',
@@ -93,7 +89,7 @@ const en: typeof zh = {
   keySet: 'Configured. Leave blank to keep this key or enter a replacement.', keyChanged: 'The address changed. Enter the key for this relay again.',
   keyUnavailable: 'Credential status unavailable. Please retry.', keyReadOnly: 'The credential store is read-only.',
   keyFailed: 'Could not save the key. Verify the relay address and enter the key again.',
-  hostName: 'Computer name', hostPlaceholder: 'Use this computer’s name by default',
+  hostName: 'Computer alias', hostPlaceholder: 'Defaults to DSH. Avoid personal information.',
   editHint: 'Turn remote access off to edit settings. This disconnects current devices.',
   save: 'Save settings', saved: 'Settings saved.', saving: 'Saving…', saveFailed: 'Could not save. Check the settings and retry.',
   changed: 'Settings changed elsewhere. Cancel your edits and try again.',

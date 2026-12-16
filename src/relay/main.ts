@@ -28,7 +28,7 @@ let config: ReturnType<typeof relayConfig>, message: string
 try {
   if (args.length === 0) {
     config = relayConfig(process.env)
-    message = config.relay.url
+    message = 'Using environment configuration.'
   } else {
     if (process.platform === 'win32') console.warn('Windows: restrict the parent directory ACL to the service account. POSIX modes do not protect these files.')
     const prepared = prepareRelay(args, process.env, webDir)
@@ -67,7 +67,11 @@ server.on('error', (error: NodeJS.ErrnoException) => {
   process.exitCode = 1
 })
 server.listen(config.port, config.host, () => {
-  console.log(`clean-remote: ${message} listening on ${JSON.stringify(server.address())}`)
+  const bound = server.address()
+  // Ephemeral loopback tests need the allocated port; normal deployments do
+  // not need the public URL, listening address or port repeated in logs.
+  const info = config.port === 0 && bound && typeof bound !== 'string' ? ` ${JSON.stringify({ port: bound.port })}` : ''
+  console.log(`clean-remote: ${message} HTTP listener ready.${info}`)
 })
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

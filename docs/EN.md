@@ -1,12 +1,16 @@
+**I will never operate a public relay or sell memberships. I share clean-remote freely as open source.**
+
 # clean-remote for DeepSeek Harness
 
 [中文说明](../README.md) · [Self-hosting guide (Chinese)](SELF-HOST.md) · [Security (Chinese)](../SECURITY.md)
 
-Continue a DSH session in your phone’s browser through **your own relay**. Your computer connects out. Keep the DSH desktop port private. Remote access is off by default, with no preset relay.
+`@ff-workcli/clean-remote` is a standalone DSH plugin. It does not require the full EduWork suite. Continue a DSH session in your phone’s browser through **your own relay**. Your computer connects out. Keep the DSH desktop port private. Remote access is off by default, with no preset relay.
 
-**0.1.0-beta.3 is a local test build targeting Windows DSH 0.3.0-rc.2.** Installation, upgrades, real phones on separate networks and mixed versions still need hands-on confirmation in a test environment. Use matching versions of the plugin, relay and web client.
+**0.1.0-rc.1 is a release candidate targeting Windows DSH 0.3.0-rc.2.** Installation, upgrades, real phones on separate networks and mixed versions still need hands-on confirmation in a test environment. Use matching versions of the plugin, relay and web client.
 
-**Author and maintainer of the clean-remote derivative: 天下粮仓.** Corrections and additions are licensed under MIT. The original East China Normal University copyright and upstream credits remain in effect. See **Settings → clean-remote → About and licenses** for the offline documents.
+The [technical history (Chinese)](TECHNICAL-HISTORY.md) traces the move from a local web proxy to an outbound encrypted relay and explains which parts came from the MIT baseline.
+
+**Author and maintainer of the clean-remote derivative: 天下粮仓.** Corrections and additions are licensed under MIT. The original East China Normal University copyright and upstream credits remain in effect. See **Plugins → clean-remote** for the offline documents.
 
 ## Build the local archive
 

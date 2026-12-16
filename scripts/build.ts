@@ -6,24 +6,12 @@
 //
 //   node scripts/build.ts
 import { cp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { isBuiltin } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { build, type BuildOptions } from 'esbuild'
 
 const root = new URL('../', import.meta.url)
-const manifest = JSON.parse(await readFile(new URL('package.json', root), 'utf8')) as { name: string; version: string; author: string }
-// Plugin Manager cannot navigate relative Markdown links. Embed the five
-// reviewed documents for the settings view without a filesystem or network API.
-const documents = { upstream: 'UPSTREAM.md', mit: 'LICENSE', notices: 'THIRD_PARTY_NOTICES.md', changes: 'CHANGELOG.md', contributing: 'CONTRIBUTING.md' }
-const about = Object.fromEntries(await Promise.all(Object.entries(documents).map(async ([key, path]) => {
-  const source = await readFile(new URL(path, root), 'utf8')
-  if (!source.trim()) throw new Error(`Empty project document: ${path}`)
-  const text = key === 'mit' ? source : source
-    .replace(/^# .+\n+/, '').replace(/^## /gm, '').replace(/\*\*|`/g, '')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, label: string, url: string) => url.startsWith('https://') ? `${label} (${url})` : label)
-    .replace(/^\| 证据 \| 标识 \|\n\| --- \| --- \|\n/m, '').replace(/^\| (.+?) \| (.+?) \|$/gm, '$1：$2')
-    .replace(/^- /gm, '• ').trim()
-  return [key, text]
-})))
+const manifest = JSON.parse(await readFile(new URL('package.json', root), 'utf8')) as { name: string }
 const LICENSES = new Set(['MIT', 'ISC', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause'])
 // For ISC packages that ship no license file; the notice must still travel with the code.
 const ISC = `Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is
@@ -46,7 +34,6 @@ const results = await Promise.all([
   // The settings page, in the module format DSH clients load plugin pages in.
   build({
     ...web, entryPoints: ['src/client/index.tsx'], outfile: 'lib/client.js', format: 'cjs', target: 'es2022', jsx: 'automatic',
-    define: { __CLEAN_REMOTE_INFO__: JSON.stringify({ version: manifest.version, author: manifest.author, about }) },
     external: ['react', 'react/*', 'react-dom', 'react-dom/*'],
     banner: { js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(manifest.name)}, factory: (require) => { var module = { exports: {} }; var exports = module.exports;` },
     footer: { js: 'return module.exports; } });' },
@@ -67,8 +54,17 @@ await cp(new URL('src/web/static/', root), new URL('lib/web/', root), { recursiv
 
 // Each bundled package directory, nested ones included.
 const bundled = new Set<string>()
+const peerImports = new Set(['react', 'react/jsx-runtime', '@deepseek-ai/dsh-home-paths', '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/schemastery'])
 for (const { metafile } of results) {
-  for (const input of Object.keys(metafile!.inputs)) {
+  for (const output of Object.values(metafile!.outputs)) {
+    for (const edge of output.imports) {
+      if (edge.external && !isBuiltin(edge.path) && !peerImports.has(edge.path)) throw new Error('Unreviewed runtime import')
+    }
+  }
+  for (const [input, record] of Object.entries(metafile!.inputs)) {
+    // esbuild represents browser:false replacements as empty virtual modules.
+    if (input.startsWith('(disabled):') && !record.bytes && !record.imports.length) continue
+    if (!input.startsWith('src/') && !input.startsWith('node_modules/')) throw new Error('Unexpected build input outside this package')
     const match = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(input)
     if (match !== null) bundled.add(match[1]!)
   }
