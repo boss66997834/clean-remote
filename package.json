@@ -116,7 +116,7 @@
     "@types/react": "19.3.4",
     "@types/ws": "8.18.2",
     "esbuild": "0.28.2",
-    "noise-handshake": "4.2.0",
+    "noise-handshake": "4.2.1",
     "react": "19.3.1",
     "sodium-javascript": "0.8.0",
     "typescript": "7.0.2",
