@@ -6,7 +6,7 @@
 
 `@ff-workcli/clean-remote` is a standalone DSH plugin. It does not require the full EduWork suite. Continue a DSH session in your phone’s browser through **your own relay**. Your computer connects out. Keep the DSH desktop port private. Remote access is off by default, with no preset relay.
 
-**0.1.0-rc.1 is a release candidate targeting Windows DSH 0.3.0-rc.2.** Installation, upgrades, real phones on separate networks and mixed versions still need hands-on confirmation in a test environment. Use matching versions of the plugin, relay and web client.
+**0.1.0-rc.2 is a release candidate targeting Windows DSH 0.3.0-rc.2.** Installation, upgrades, real phones on separate networks and mixed versions still need hands-on confirmation in a test environment. Use matching versions of the plugin, relay and web client.
 
 The [technical history (Chinese)](TECHNICAL-HISTORY.md) traces the move from a local web proxy to an outbound encrypted relay and explains which parts came from the MIT baseline.
 
@@ -44,7 +44,7 @@ Use a dedicated HTTPS origin. Forward HTTP and WebSocket upgrades to `127.0.0.1:
 3. Once connected, choose **Add a device**. Scan the QR code in the phone’s regular browser, then tap **Pair**. Check the device name and all six digits on both screens before choosing **Allow** on the computer. The one-use invitation expires in ten minutes. You have five minutes to approve. Do not share the invitation.
 4. Reopen the relay address in the same browser to reconnect. To revoke access, remove the device **on the computer**. Removing it in the browser only forgets the local record. If you lose a task or approval receipt, check the original session before trying again.
 
-The desktop relay test defaults to 10 seconds per step. The phone waits 20 seconds for the first authentication reply. Each accepts 3–120 whole seconds. Retries use automatic delays by default, or a fixed interval of 1–120 whole seconds. New invitations can include custom values. Load the updated web client on the phone. Already paired phones sync new settings after their next successful authentication and use them for later connections. These settings do not change pairing codes, approval time or heartbeats.
+The desktop relay test defaults to 10 seconds per step. The phone waits 20 seconds for the first authentication reply. Each accepts 3–120 whole seconds. Retries use automatic delays by default, or a fixed interval of 1–120 whole seconds. New invitations always use three fields for compatibility. Generate a fresh one if an older page rejected a link. First pairing uses the page default. Updated phone clients sync settings after successful authentication for subsequent connections. Pairing codes, approval time and heartbeats are unchanged.
 
 Only pair devices you control. They can read workspace files, submit tasks and answer approvals. The relay serves browser code, so it must also be trusted. Do not share its origin with other sites. DSH, tools and model providers retain their own network settings.
 

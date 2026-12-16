@@ -58,15 +58,25 @@ test('default and fixed waits are independent of partial number input', () => {
   assert.deepEqual(deviceTiming({ authTimeoutSec: NaN, retrySec: '10' }), { authTimeoutSec: 20, retrySec: 0 })
 })
 
-test('default invitations stay compatible; custom timing is bounded and stays behind the fragment', () => {
+test('invitations always keep the three fields understood by older relay pages', () => {
   const link = { hostId: base64url(randomBytes(32)), hostKey: randomBytes(32), invite: newInvite() }
   const normal = formatPairingLink(url, link)
-  assert.equal(formatPairingLink(url, { ...link, timing: DEFAULT_TIMING }), normal)
-  const timed = { ...link, timing: { authTimeoutSec: 120, retrySec: 90 } }
-  const custom = new URL(formatPairingLink(url, timed))
-  assert.equal(custom.href.split('#')[0], url)
-  assert.deepEqual(parsePairingLink(custom.hash), timed)
-  for (const suffix of ['.w2-0', '.w20-121', '.w100-5.extra', '.w1.5-0', '.w10--2']) {
+  assert.equal(normal, `${url}#${link.hostId}.${base64url(link.hostKey)}.${link.invite}`)
+  for (const [authTimeoutSec, retrySec] of [[20, 0], [60, 0], [20, 8], [120, 120], [3, 1]] as const) {
+    const previous = { ...link, timing: { authTimeoutSec, retrySec } }
+    assert.equal(formatPairingLink(url, previous), normal)
+    assert.deepEqual(parsePairingLink(new URL(normal).hash), link)
+  }
+})
+
+test('existing four-field invitations remain readable, but cannot inject extra fields', () => {
+  const link = { hostId: base64url(randomBytes(32)), hostKey: randomBytes(32), invite: newInvite() }
+  const normal = formatPairingLink(url, link)
+  for (const [authTimeoutSec, retrySec] of [[60, 0], [120, 90]] as const) {
+    const previous = new URL(`${normal}.w${authTimeoutSec}-${retrySec}`)
+    assert.deepEqual(parsePairingLink(previous.hash), { ...link, timing: { authTimeoutSec, retrySec } })
+  }
+  for (const suffix of ['.', '.w2-0', '.w20-121', '.w100-5.extra', '.w1.5-0', '.w10--2']) {
     assert.equal(parsePairingLink(new URL(normal + suffix).hash), undefined)
   }
 })

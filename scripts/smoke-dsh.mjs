@@ -135,8 +135,8 @@ try {
     await end
   }, { home })
   ctx.typert.register(TYPERT)
-  const prefs = { authTimeoutSec: 35, retrySec: 9 }
-  const fiber = await ctx.plugin(Plugin, { enabled: true, relay: url, relayTimeoutSec: 15, ...prefs })
+  const prefs = { authTimeoutSec: 60, retrySec: 0 }
+  const fiber = await ctx.plugin(Plugin, { enabled: true, relay: url, relayTimeoutSec: 30, ...prefs })
   const devices = ctx.get('cleanRemoteDevices')
   assert.ok(devices)
   await until(async () => (await devices.status()).link?.state === 'online')
@@ -155,7 +155,8 @@ try {
   }
   const { invite } = await local('createInvite')
   const paired = auth.parsePairingLink(new URL(invite.link).hash)
-  assert.deepEqual(paired.timing, prefs)
+  assert.equal(new URL(invite.link).hash.split('.').length, 3)
+  assert.equal(paired.timing, undefined)
   socket = new WebSocket(url.replace('http:', 'ws:') + RELAY_PATHS.connect + paired.hostId)
   await new Promise((done, fail) => {
     socket.addEventListener('message', e => JSON.parse(e.data).t === 'open' ? done() : fail(new Error('not paired')), { once: true })
@@ -177,10 +178,11 @@ try {
   const revoked = Promise.withResolvers()
   const client = new TunnelClient(phone, revoked.resolve)
   const { createVolatile, updateVolatile } = dsh('@deepseek-ai/cosmokit')
-  updateVolatile(fiber.effectiveConfig.retrySec, createVolatile(0))
+  updateVolatile(fiber.effectiveConfig.retrySec, createVolatile(8))
   updateVolatile(fiber.effectiveConfig.authTimeoutSec, createVolatile(20))
   ctx.emit('loader/volatile-update')
   const refreshed = await local('createInvite')
+  assert.equal(new URL(refreshed.invite.link).hash.split('.').length, 3)
   assert.equal(auth.parsePairingLink(new URL(refreshed.invite.link).hash).timing, undefined)
   assert.equal(refreshed.devices[0].connections, 1)
   await local('cancelInvite')

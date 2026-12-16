@@ -6,7 +6,7 @@
  */
 import { base64url, concat, fromBase64url, randomBytes, utf8 } from './bytes.ts'
 import { PROTOCOL } from './constants.ts'
-import { DEFAULT_TIMING, deviceTiming, type DeviceTiming } from './timing.ts'
+import { deviceTiming, type DeviceTiming } from './timing.ts'
 
 const AUTH_CONTEXT = utf8(`${PROTOCOL} device-auth\0`)
 const CODE_CONTEXT = utf8(`${PROTOCOL} pairing-code\0`)
@@ -68,18 +68,16 @@ export interface PairingLink {
   /** The Host's Noise static public key, pinned for every later connection. */
   readonly hostKey: Uint8Array
   readonly invite: string
+  /** Read only for extended invitations from older hosts. New links always have three fields. */
   readonly timing?: DeviceTiming
 }
 
 export const newInvite = (): string => base64url(randomBytes(16))
 
-/** The link a device opens to pair: the relay's base URL (see `relayBase`), the rest in the fragment, which browsers never send. */
-export function formatPairingLink(relay: string, { hostId, hostKey, invite, timing }: PairingLink): string {
-  const { authTimeoutSec, retrySec } = deviceTiming(timing)
-  // Preserve the original link byte-for-byte for default settings. Custom
-  // hints stay in the fragment; they are neither authority nor a credential.
-  const hint = authTimeoutSec === DEFAULT_TIMING.authTimeoutSec && retrySec === 0 ? '' : `.w${authTimeoutSec}-${retrySec}`
-  return `${relay}#${hostId}.${base64url(hostKey)}.${invite}${hint}`
+/** Older relay pages reject any fourth field before connecting. Negotiate
+ * timing in the encrypted ready frame, never in a newly issued invitation. */
+export function formatPairingLink(relay: string, { hostId, hostKey, invite }: Omit<PairingLink, 'timing'>): string {
+  return `${relay}#${hostId}.${base64url(hostKey)}.${invite}`
 }
 
 export function parsePairingLink(fragment: string): PairingLink | undefined {

@@ -117,22 +117,41 @@ test('pair with an invite and the owner\'s approval, work, reconnect, and lose a
 
 test('custom waits reach a new phone and reset on the next authenticated reconnect without interrupting a live Peer', async t => {
   const relay = await startRelay(t)
-  const values = { relayTimeoutSec: 8, authTimeoutSec: 32, retrySec: 7 }
+  const values = { relayTimeoutSec: 30, authTimeoutSec: 60, retrySec: 0 }
   const { access } = await startHost(t, relay, { timing: () => values })
   await until(() => access.status().link.state === 'online', 'registration')
-  const link = parsePairingLink(new URL(access.createInvite()).hash)!
+  const url = new URL(access.createInvite())
+  assert.equal(url.hash.split('.').length, 3)
+  assert.equal(url.search, '')
+  assert.equal(access.status().invite?.link, url.href)
+  const link = parsePairingLink(url.hash)!
   const device = await generateDeviceKey()
-  assert.deepEqual(link.timing, { authTimeoutSec: 32, retrySec: 7 })
+  assert.equal(link.timing, undefined)
   const first = await connectDevice(relay, link, device, link.invite)
   await until(() => access.status().pending.length === 1, 'confirmation')
+  assert.equal(first.reply.timing, undefined)
+  values.retrySec = 7
   access.decide(access.status().pending[0]!.key, true)
-  assert.deepEqual((await first.channel.receive()).header.timing, link.timing)
+  assert.deepEqual((await first.channel.receive()).header.timing, { authTimeoutSec: 60, retrySec: 7 })
   values.authTimeoutSec = 20
   values.retrySec = 0
   const again = await connectDevice(relay, link, device)
   assert.deepEqual(again.reply.timing, { authTimeoutSec: 20, retrySec: 0 })
   assert.ok(!first.channel.signal.aborted)
   assert.equal(access.status().devices[0]?.connections, 2)
+})
+
+test('fixed retry does not change the QR format or let a replaced invite through', async t => {
+  const relay = await startRelay(t)
+  const { access } = await startHost(t, relay, { timing: () => ({ relayTimeoutSec: 10, authTimeoutSec: 20, retrySec: 8 }) })
+  await until(() => access.status().link.state === 'online', 'registration')
+  const previous = parsePairingLink(new URL(access.createInvite()).hash)!
+  const fresh = new URL(access.createInvite())
+  assert.equal(fresh.hash.split('.').length, 3)
+  const rejected = await connectDevice(relay, previous, await generateDeviceKey(), previous.invite)
+  assert.equal(rejected.reply.reason, 'invalid-invite')
+  assert.equal(access.status().invite?.link, fresh.href)
+  assert.equal(access.status().pending.length, 0)
 })
 
 test('an invite admits one device; strangers, declined and unanswered devices are turned away', async t => {

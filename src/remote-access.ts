@@ -112,7 +112,7 @@ export class RemoteAccess {
     const { identity } = this.#options.store
     const { secret } = this.#pairing.invite()
     this.#inviteLink = formatPairingLink(this.#relay, {
-      hostId: identity.hostId, hostKey: identity.noise.publicKey, invite: secret, timing: this.#options.timing?.(),
+      hostId: identity.hostId, hostKey: identity.noise.publicKey, invite: secret,
     })
     this.#changed()
     return this.#inviteLink
