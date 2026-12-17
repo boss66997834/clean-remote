@@ -56,7 +56,12 @@ function checkDirectory(dir: string, web: string, create: boolean): void {
   for (const name of dir.slice(root.length).split(sep)) {
     path = join(path, name)
     const stat = lstatSync(path, { throwIfNoEntry: false })
-    if (!stat) break
+    if (!stat) {
+      // A Windows 8.3 alias can hide the web root from the lexical checks.
+      // Resolve the last existing parent before recursive mkdir has any effect.
+      if (create && under(publicDir, realpathSync.native(dirname(path)))) throw unsafe
+      break
+    }
     if (!stat.isDirectory()) throw unsafe
     // A shared writable ancestor must protect its entries (e.g. /tmp with the sticky bit).
     if (process.platform !== 'win32' && (stat.mode & 0o002) && !(stat.mode & 0o1000)) throw unsafe

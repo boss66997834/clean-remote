@@ -173,6 +173,29 @@ test('missing, malformed, conflicting and multi-key configurations never trigger
   assert.ok(read(envPath) === multiple && !existsSync(accessPath))
 })
 
+test('reject a missing directory below the physical web root before creating any parents', t => {
+  const { root, web } = fixture(t)
+  const alias = join(root, 'web-alias')
+  symlinkSync(web, alias, 'junction')
+  const parent = join(web, 'existing')
+  mkdirSync(parent)
+  const check = (base: string) => {
+    assert.throws(() => prepareRelay(init(join(base, 'web', 'existing', 'sub', 'nested')), {}, alias), ConfigurationError)
+    assert.deepEqual(readdirSync(parent), [], 'a refused location must not leave even an empty directory')
+  }
+  check(realpathSync.native(root))
+  if (process.platform !== 'win32') return
+  // Ask Windows for the short spelling without interpolating the path into a command.
+  const short = spawnSync('cmd.exe', ['/d', '/u', '/c', 'for %I in (.) do @echo %~fsI'], {
+    cwd: root, windowsVerbatimArguments: true, windowsHide: true, encoding: 'utf16le', timeout: 5000,
+  })
+  assert.equal(short.status, 0)
+  const alternate = short.stdout.trim()
+  assert.equal(realpathSync.native(alternate), realpathSync.native(root))
+  if (alternate.toLowerCase() === realpathSync.native(root).toLowerCase()) t.diagnostic('No distinct 8.3 spelling on this volume')
+  else check(alternate)
+})
+
 test('reject web roots, directory links, linked credentials and permissive POSIX modes', t => {
   const { root, web, dir, envPath, accessPath, run } = fixture(t)
   for (const path of [web, join(web, 'sub')]) assert.throws(() => run(init(path)), ConfigurationError)
