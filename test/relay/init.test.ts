@@ -52,8 +52,8 @@ test('foreground init rejects inherited non-loopback HOST before creating files;
   for (const HOST of ['0.0.0.0', '::', '192.0.2.10', '::ffff:192.0.2.10']) {
     assert.throws(() => run(start(dir), { HOST }), error => {
       assert.ok(error instanceof ConfigurationError)
-      assert.match(error.message, /HOST.*--allow-non-loopback/)
-      assert.ok(!error.message.includes(HOST) && !error.message.includes(relay))
+      // Require a fixed diagnostic with no operator-controlled address or credentials.
+      assert.ok(error.message === 'init requires a loopback HOST. Unset HOST or explicitly use --allow-non-loopback with an HTTPS --url.')
       return true
     })
   }
@@ -234,7 +234,9 @@ test('bundled foreground init serves loopback, accepts a signed registration wit
   const signal = AbortSignal.timeout(5000)
   const [startup] = await once(child.stdout, 'data', { signal })
   const { port } = JSON.parse(String(startup).slice(String(startup).indexOf('{')))
-  assert.ok(!String(startup).includes('127.0.0.1') && !String(startup).includes(relay))
+  assert.ok(Number.isInteger(port) && port > 0 && port <= 65535)
+  const expected = 'clean-remote: Created relay.env and clean-remote.access.json. Transfer only the JSON file over a secure channel.'
+  assert.ok(String(startup).trimEnd() === `${expected} HTTP listener ready. ${JSON.stringify({ port })}`)
   const access = parseAccessFile(read(accessPath))!
   const base = `http://127.0.0.1:${port}/remote/`
   assert.equal(await (await fetch(`${base}healthz`, { signal })).text(), 'ok')

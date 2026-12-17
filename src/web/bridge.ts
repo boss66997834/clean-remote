@@ -7,8 +7,13 @@
  * Paths are below the relay's base URL.
  */
 
-export const hostPath = (hostId: string): string => `h/${hostId}/`
-export const appPath = (hostId: string): string => `h/${hostId}/app/`
+/** Check the destination even for records read back from browser storage. */
+export function hostPath(hostId: string): string {
+  if (typeof hostId !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(hostId)) throw new TypeError('Invalid host identifier')
+  return `h/${encodeURIComponent(hostId)}/`
+}
+
+export const appPath = (hostId: string): string => `${hostPath(hostId)}app/`
 
 /** The host id of a path below the base, `h/<hostId>/…`, and the rest of it. */
 export function parseHostPath(path: string): { hostId: string; rest: string } | undefined {
