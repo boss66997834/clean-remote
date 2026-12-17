@@ -12,7 +12,7 @@
 2. 用合成数据描述版本、影响、前置条件、最小复现和预期行为。即使是私下报告也不要发送真实凭据、接入文件、设备状态、二维码、配对码、部署地址、抓包、完整日志或会话内容。
 3. 提交后在同一条私下报告中补充信息，等待维护者确认影响和修复计划。修复验证后再协调公告与披露。独立维护期间不承诺固定响应时限。
 
-如果找不到按钮，请只发一条不含细节的请求：“请为这个仓库开启 GitHub 私下安全报告”。不要改用公开 Issue、PR、讨论区或提交记录披露问题。入口须由维护者在 GitHub 端启用，只有本地配置文件不会开通服务。见 [GitHub 官方说明](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)。
+如果找不到按钮，请只发一条不含细节的请求：“请确认私下安全报告入口”。不要在公开 Issue、PR、讨论区或提交记录中披露问题。
 
 **English:** In the distribution repository, use Security and quality → Advisories → Report a vulnerability. If unavailable, request activation without disclosing details. Do not post private data or security reports in public issues or pull requests.
 

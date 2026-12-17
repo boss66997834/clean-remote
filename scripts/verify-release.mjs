@@ -8,7 +8,7 @@ import { dirname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
 import { parseAccessFile } from '../src/protocol/access.ts'
-import { projectDetails } from './project-details.mjs'
+import { guides, releasePath, syncDownload } from './project-details.mjs'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const read = path => readFileSync(join(root, path), 'utf8')
@@ -20,7 +20,7 @@ const expected = [
   'package.json', 'cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'LICENSE', 'README.md', 'UPSTREAM.md',
   'SECURITY.md', 'CONTRIBUTING.md', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md',
   'docs/SELF-HOST.md', 'docs/EN.md', 'docs/TECHNICAL-HISTORY.md', 'docs/VERIFICATION.md',
-  'docs/GITHUB.md', 'docs/ARTIFACTS.md', 'lib/THIRD_PARTY_LICENSES.txt',
+  'docs/ARTIFACTS.md', 'lib/THIRD_PARTY_LICENSES.txt',
   ...['index', 'typert', 'client', 'relay'].map(name => `lib/${name}.js`),
   ...['index.html', 'loader.js', 'loader.css', 'sw.js', 'preamble.js', 'manifest.webmanifest', 'icon.svg', 'licenses.txt'].map(name => `lib/web/${name}`),
 ].sort()
@@ -114,26 +114,34 @@ const mit = read('LICENSE')
 assert.ok(mit.includes('Copyright (c) 2026 East China Normal University'))
 assert.ok(mit.includes(`Copyright (c) 2026 ${pkg.author} (modifications and additions to clean-remote)`))
 assert.ok(mit.includes('Permission is hereby granted, free of charge') && mit.includes('THE SOFTWARE IS PROVIDED "AS IS"'))
-const readme = read('README.md')
-assert.ok(readme.includes(pkg.author))
-assert.ok(read('SECURITY.md').includes('Report a vulnerability') && readme.includes('Report a vulnerability'))
-assert.ok(readme.includes('作为独立 DSH 插件发布') && readme.includes('docs/TECHNICAL-HISTORY.md'))
+assert.ok(read('SECURITY.md').includes('Report a vulnerability'))
 assert.ok(read('docs/TECHNICAL-HISTORY.md').includes('packages/dsh-remote-access'))
-assert.ok(readme.includes(projectDetails()), 'Refresh the plugin page with npm run docs:sync')
-assert.ok(readme.includes(mit.trim()), 'The plugin page must preserve the full license')
-for (const [language, file] of [['zh', 'README.md'], ['en', 'docs/EN.md']]) {
-  const opening = JSON.parse(read(`locale/${language}.json`)).meta.description.split('\n')[0]
-  assert.ok(JSON.parse(read(`locale/${language}.json`)).meta.description.includes(pkg.author), 'Missing public author credit')
-  assert.ok(opening && read(file).startsWith(`**${opening}**\n`), `Inconsistent introduction: ${language}`)
+const upstream = read('UPSTREAM.md')
+for (const ref of ['(LICENSE)', '(THIRD_PARTY_NOTICES.md)', 'East China Normal University', 'JunieXD', 'Paraso42']) {
+  assert.ok(upstream.includes(ref), `Missing credit or license link: ${ref}`)
 }
-for (const heading of ['取用记录', 'MIT 许可', '第三方声明', '版本变更', '参与贡献']) {
-  const paragraph = readme.split(`\n### ${heading}\n`)[1]?.split('\n### ')[0]
-  assert.ok(paragraph && paragraph.trim().length > 60, `Missing local detail: ${heading}`)
+const longForm = {
+  'UPSTREAM.md': 'a43a4d424c9d25668589dfe94a3871318ce299ff', LICENSE: 'Permission is hereby granted, free of charge',
+  'THIRD_PARTY_NOTICES.md': 'Christophe Diederichs', 'CHANGELOG.md': '0.1.0-beta.1', 'CONTRIBUTING.md': 'git diff --check',
 }
-for (const marker of ['a43a4d424c9d25668589dfe94a3871318ce299ff', 'Permission is hereby granted, free of charge',
-  'Christophe Diederichs', '0.1.0-beta.1', 'git diff --check']) {
-  assert.ok(readme.includes(marker), `Missing plugin detail: ${marker}`)
-  assert.ok(!read('lib/client.js').includes(marker), 'Project documents must stay out of Settings')
+const client = read('lib/client.js')
+for (const [file, marker] of Object.entries(longForm)) {
+  assert.ok(read(file).includes(marker), `Missing project detail: ${file}`)
+  assert.ok(!client.includes(marker), 'Project documents must stay out of Settings')
+}
+for (const { language, file, prefix, download } of guides) {
+  const guide = read(file)
+  const description = JSON.parse(read(`locale/${language}.json`)).meta.description
+  const opening = description.split('\n')[0]
+  assert.ok(guide.includes(pkg.author) && description.includes(pkg.author), 'Missing public author credit')
+  assert.ok(opening && guide.startsWith(`**${opening}**\n`), `Inconsistent introduction: ${language}`)
+  assert.equal(guide, syncDownload(guide, download), `Run npm run docs:sync for ${file}`)
+  for (const target of ['UPSTREAM.md', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md', releasePath]) {
+    assert.equal(guide.split(`](${prefix}${target})`).length, 2, `Expected one ${target} link in ${file}`)
+  }
+  for (const marker of [...Object.values(longForm), 'project-details:start', 'GITHUB.md', 'ATTEST_REPOSITORY_ID']) {
+    assert.ok(!guide.includes(marker), `Keep long-form and maintainer instructions out of ${file}`)
+  }
 }
 assert.match(read('cordis.patch.yml'), /id: clean-remote\n\s+name: '@ff-workcli\/clean-remote'\n\s+config:\n\s+enabled: false\s*$/)
 checkHistory()
@@ -161,6 +169,7 @@ try {
     if (path.endsWith('.md')) {
       for (const [, href] of text.matchAll(/\]\(([^)]+)\)/g)) {
         if (href.startsWith('https:') || href.startsWith('#')) continue
+        if (guides.some(g => g.file === path && href === g.prefix + releasePath)) continue
         assert.ok(expected.includes(posix.join(posix.dirname(path), href.split('#')[0])), `Broken package link in ${path}`)
       }
     }

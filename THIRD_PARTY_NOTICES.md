@@ -4,7 +4,7 @@
 
 clean-remote 衍生版作者与维护者：天下粮仓。新增与修改部分按 MIT 提供，不改变原始代码与第三方依赖的许可。来源与改动见 UPSTREAM.md，完整版权声明与许可见 LICENSE。
 
-构建按实际打包的依赖收集许可全文，随包放在 lib/THIRD_PARTY_LICENSES.txt，浏览器可在中继基址下的 licenses.txt 离线读取同一份声明与原文。精确版本由 package-lock.json 锁定。
+安装包中的 lib/THIRD_PARTY_LICENSES.txt 收录实际打包的依赖许可全文。手机可访问中继基址下的 licenses.txt 查看声明与许可原文。精确版本由 package-lock.json 锁定。
 
 - 加密与字节处理：noise-handshake、b4a（Apache-2.0），sodium-javascript、sodium-universal、blake2b-wasm、siphash24、xsalsa20（MIT），blake2b、chacha20-universal、nanoassert、sha256-universal、sha512-universal（ISC）。
 - sha256-wasm 2.2.2 与 sha512-wasm 2.3.4 的 npm 清单声明 ISC，包中附带 MIT 文本，署名 Copyright (c) 2020 Christophe Diederichs。两者均保留所附 MIT 全文，并补充清单对应的 ISC 文本；不据此推定作者另行授予双许可证。

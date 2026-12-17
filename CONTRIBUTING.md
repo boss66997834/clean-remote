@@ -1,23 +1,26 @@
-# 参与 clean-remote
+# 构建与贡献
 
-clean-remote 由衍生版作者天下粮仓独立维护，按 [MIT 许可](LICENSE) 提供。`0.1.0` 正式版适用于 Windows DSH `0.3.0-rc.2`。请先阅读[取用记录](UPSTREAM.md)和[安全说明](SECURITY.md)。
+## 从源码构建
+
+安装现成的插件包不需要编译。自行构建时，请在源码根目录使用 Node.js ≥ 24.22.1、npm、Git 和 tar。按顺序执行，任一步失败先排查。Windows PowerShell 请将 `npm` 换成 `npm.cmd`。
+
+```sh
+node scripts/preflight.mjs
+npm ci --ignore-scripts --no-audit --no-fund
+npm run check
+npm run verify:release
+npm pack --ignore-scripts
+```
+
+第一步离线检查依赖声明和安装策略。`check` 执行类型检查、构建和测试；`verify:release` 只核对临时包；最后一步生成本地 `.tgz`。自行构建的文件不自动获得项目签名。
 
 ## 报告问题
 
-普通故障请提供版本、最小复现、预期及实际结果。安全问题请在发布仓库使用 **Security and quality → Advisories → Report a vulnerability** 私下报告。若入口未开通，只请求维护者开启，不要在公开 Issue 或 PR 披露细节。见[安全说明](SECURITY.md)。
+普通故障请提供版本、最小复现、预期和实际结果。[安全问题请私下报告](SECURITY.md)。不要上传接入文件、配对码、邀请、真实地址、会话内容或完整日志。
 
-不要提交真实工作区资料、邀请、二维码、密钥、环境文件、接入文件、设备状态、未处理的日志或截图。示例只使用保留域名和临时测试数据。
+## 提交变更
 
-维护者在本项目统一署名为「天下粮仓」。包清单、文档、许可、提交作者与提交者、发布说明及制品均沿用此署名，不公开维护者的本名、私人邮箱或账号。保留上游及其他贡献者各自的署名。
-
-## 修改与验证
-
-1. 从独立分支开始，每次只解决一个问题。修复缺陷时先补能复现该问题的测试；改动交互时同步中英文文案和用法说明。修改项目署名、许可、变更记录或贡献说明后，用 `npm run docs:sync` 同步插件详情页。
-2. 在源码根目录按[构建说明](README.md)准备 Node.js ≥ 24.22.1 和 npm。先用 `node scripts/preflight.mjs` 校验锁与安装策略，执行 `npm ci --ignore-scripts --no-audit --no-fund` 后运行 `npm run check`、`npm run verify:release` 和 `git diff --check`。Windows PowerShell 用 `npm.cmd`。验证临时包不会发布或保留安装包。
-3. 涉及 DSH 接口时，在目标版本的 Windows DSH 会话运行 `npm run smoke:desktop`。缺少运行环境时，请标明未执行的检查。真实手机跨网、安装与升级、混合版本仍需用户在演示环境确认，不能用回环测试代替。
-4. 提交变更时说明用户可见的影响、复现与验证结果、尚未验证的范围，以及是否影响旧配置、配对或回退。涉及权限、凭据或网络请求时，说明新增的访问范围和拒绝路径。
-
-## 许可和发布
-
-- 仅提交有权按 MIT 提供的改动。保留上游署名和许可。引入第三方代码或资源时注明来源、精确版本、路径和许可，核对[第三方声明](THIRD_PARTY_NOTICES.md)。不要直接合并许可不同或授权不明的后续代码。
-- 请勿随源码提交构建产物、依赖目录或本地安装包。变更不应自动安装插件、重启 DSH、打标签或发布。正式发布须另行完成[演示和发布前检查](docs/VERIFICATION.md)并获得确认。
+1. 从独立分支开始，一次解决一个问题。修复缺陷时先补回归测试，改动交互时同步中英文说明。版本或宿主要求变化后，运行 `npm run docs:sync` 更新两份指南的下载信息。
+2. 执行上面的检查和 `git diff --check`。涉及 DSH 接口时，在目标 Windows DSH 会话执行 `npm run smoke:desktop`。验证范围和人工场景见[验收清单](docs/VERIFICATION.md)。
+3. 在 PR 中说明用户可见的变化、验证结果、未覆盖场景以及对权限、旧配置、配对或回退的影响。不要提交依赖目录、构建结果或本机配置。
+4. 只提交有权按项目许可提供的改动。引入外部代码或资源时，注明来源、版本、路径与授权依据，保留原署名。详见[许可与来源](UPSTREAM.md)。
