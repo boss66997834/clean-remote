@@ -6,7 +6,7 @@
 
 `@ff-workcli/clean-remote` is a standalone DSH plugin. It does not require the full EduWork suite. Continue a DSH session in your phone’s browser through **your own relay**. Your computer connects out. Keep the DSH desktop port private. Remote access is off by default, with no preset relay.
 
-**0.1.0-rc.3 is a local candidate targeting Windows DSH 0.3.0-rc.2.** Installation, upgrades, real phones on separate networks and mixed versions still need hands-on confirmation in a test environment. Use matching versions of the plugin, relay and web client.
+**0.1.0-rc.4 is a release candidate targeting Windows DSH 0.3.0-rc.2.** The relay initializer now checks the physical parent before creating directories, including Windows short paths. This does not change pairing or require a new access key. Updating the desktop plugin does not deploy a new relay. Test cross-network use, upgrades and mixed versions separately.
 
 Report security issues privately in the distribution repository via **Security and quality → Advisories → Report a vulnerability**. If unavailable, request activation without disclosing details. See the [GitHub setup guide](GITHUB.md) and [signature verification](ARTIFACTS.md) (Chinese).
 

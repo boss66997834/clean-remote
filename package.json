@@ -1,6 +1,6 @@
 {
   "name": "@ff-workcli/clean-remote",
-  "version": "0.1.0-rc.3",
+  "version": "0.1.0-rc.4",
   "author": "天下粮仓",
   "private": true,
   "description": "Use your own relay to reach DeepSeek Harness from a paired browser. No hosted fallback.",
