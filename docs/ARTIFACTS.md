@@ -1,6 +1,51 @@
 # 制品签名与构建来源验证
 
-`Attest clean-remote` 是待维护者启用的 GitHub Actions 配置。只有一次实际成功的运行及其验签结果，才能作为该批制品的证据。普通 CI、本地构建和版本号都不能代替验签。
+## 项目签名：下载后先核对
+
+单人维护时，使用专用 ECDSA P-256 项目密钥对每份文件的原始字节分别签名（SHA-256，DER 编码）。签名表明持有该私钥的一方签过这些字节。它不证明 GitHub 运行器构建了该包，不是 Windows 代码签名或 HTTPS 证书，也不保证程序没有缺陷。
+
+1. 独立确认期望的版本和项目公钥指纹。不要从下载的文件名推断应当使用哪个版本。不要只信任同一下载页所列的公钥和指纹。
+2. 从同一发布页下载指定的插件 TGZ、带版本号的 `-source.zip`、`SHA256SUMS.txt`，以及这三份文件各自的 `.sig` 和 `clean-remote-signing-key-v1.pem`，共七份。不要用 GitHub 自动生成的 Source code 压缩包替代指定 ZIP。
+3. 在验签前不要安装、执行或解压下载内容。使用已经独立核对的源码副本中的脚本，在源码根目录运行下方命令。示例核验 `0.1.0`，待验文件在 `downloads`。将版本和目录换成你确认的值，不加 `v`。如需验证旧预览版，填写 `0.1.0-rc.4`，并使用旧版的完整文件集合。
+
+```sh
+node scripts/verify-signatures.mjs 0.1.0 downloads
+```
+
+此脚本无需调用 npm 或联网，使用 Node.js 自带模块。它核对公钥指纹、三份签名、两个确切的文件名与校验和。任一步失败均停止。候选包或自行构建的包不会自动拥有签名。缺少预期签名时不要退回到只比对摘要。
+
+项目公钥 v1 的 SHA-256 指纹（SubjectPublicKeyInfo 的 DER 字节）：
+
+```text
+fa52e8d7dd1c98bfdbd8fe265b3064d3b888371f6a6039f95255f8efaa1ca319
+```
+
+也可使用独立工具。在包含七个文件的目录中，用 Bash、OpenSSL、GNU `sha256sum`、`cut` 和 `cmp` 验证。以下命令按二进制计算摘要，并统一清单的双空格分隔符，适用于 Git Bash 和 Linux：
+
+```bash
+set -euo pipefail
+key=clean-remote-signing-key-v1.pem
+version=0.1.0
+expected=fa52e8d7dd1c98bfdbd8fe265b3064d3b888371f6a6039f95255f8efaa1ca319
+actual=$(openssl pkey -pubin -in "$key" -outform DER | sha256sum | cut -d ' ' -f1)
+[[ "$actual" == "$expected" ]] || exit 1
+pkg="ff-workcli-clean-remote-$version.tgz"
+zip="clean-remote-$version-source.zip"
+for file in SHA256SUMS.txt "$pkg" "$zip"; do
+  openssl dgst -sha256 -verify "$key" -signature "$file.sig" "$file"
+done
+for file in "$pkg" "$zip"; do
+  hash=$(sha256sum --binary "$file" | cut -d ' ' -f1)
+  printf '%s  %s\n' "$hash" "$file"
+done | cmp - SHA256SUMS.txt
+printf '签名、文件名与摘要全部匹配。\n'
+```
+
+维护者应将项目签名密钥与中继凭据、设备身份、Git 登录凭据分开，只对已复核的最终文件签名。私钥丢失、疑似泄露或换钥时应停止签发并通过独立渠道公告影响范围、旧指纹和新指纹。验证者不能静默接受新钥。密钥正常轮换时，保留旧版原件和旧公钥，并在可能时用旧钥对轮换声明签名。
+
+## 可选的 GitHub 构建来源证明
+
+以下步骤只适用于另行启用 `Attest clean-remote` 的批次。只有一次实际成功的运行及其验签结果，才能作为该批制品的构建证明。项目签名、普通 CI 和版本号都不能代替它。
 
 项目署名为天下粮仓。签名身份是指定仓库的 `.github/workflows/attest.yml` 工作流。GitHub Actions 用 OIDC 向 Sigstore 申请短期证书，对包含三个文件名和 SHA-256 摘要的同一份 SLSA 构建来源声明签名，不保存长期签名私钥。交付的是可验证的 Sigstore bundle，不是三个单独的文件签名、系统代码签名或中继的 HTTPS 证书。
 
@@ -26,7 +71,7 @@
 
 `build` 只有 `contents: read`，完整检出提交且不持久化凭据。安装前执行 `node scripts/preflight.mjs`，禁用安装脚本和自动依赖缓存，执行检查、依赖审计和发布预检。`sign` 在另一台运行器上按本次运行返回的单一制品 ID 下载，要求传输摘要匹配，再核对精确文件集合、清单字节和两份原件的摘要。它不检出源码、不安装依赖、不运行下载内容。只有该作业获 `id-token: write` 和 `attestations: write`，另有 `contents: read`。官方 Action 将证明提交到 GitHub 并导出原始 bundle，不推镜像、不建标签、不创建 Release、不发布到 npm。
 
-## 使用者：先验签，再安装
+## 使用者：验证另附的 Sigstore 证明
 
 从可信渠道独立确认仓库全名 `REPO`、数字 ID `REPO_ID`、批准的完整提交 `COMMIT` 与清单中的版本 `VERSION`（不带 `v`）。不要从下载的清单或证明中反推这些期望值。将两份 artifact 的外层压缩包解到同一空目录，不解开待验的安装包和源码 ZIP。在该目录使用支持下列选项的新版 GitHub CLI、Bash、jq、GNU `sha256sum` 和 `cmp`，先设置上述四个变量，再执行：
 
@@ -47,7 +92,10 @@ for file in SHA256SUMS.txt "$pkg" "$zip"; do
     --jq '.[].verificationResult | select((.statement.subject | length) == 3) | .signature.certificate.sourceRepositoryIdentifier')
   [[ "$id" == "$REPO_ID" ]]
 done
-sha256sum "$pkg" "$zip" | cmp - SHA256SUMS.txt
+for file in "$pkg" "$zip"; do
+  hash=$(sha256sum --binary "$file" | cut -d ' ' -f1)
+  printf '%s  %s\n' "$hash" "$file"
+done | cmp - SHA256SUMS.txt
 printf '三份制品的签名来源和清单匹配。\n'
 ```
 

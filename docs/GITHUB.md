@@ -30,7 +30,9 @@
 
 ## 4. 签名、验签与发布
 
-先确认上面所有检查与[演示验收](VERIFICATION.md)。签名配置默认不具备放行条件；必须先完成受保护的默认分支、`artifact-signing` 环境和可信的第二位审阅人配置，再设置仓库级 **变量** `ATTEST_REPOSITORY_ID`。这个值是当前仓库的数字标识，不是密码或访问令牌。若只有本人维护又禁止自审，请先保留本地未签名状态，不要为了跑通而绕过保护。
+先确认上面所有检查与[演示验收](VERIFICATION.md)。单人维护使用[项目专用密钥签名](ARTIFACTS.md)，对指定源码 ZIP、安装包和校验清单逐一验签，公开相应签名、公钥和指纹。保留独立的指纹发布渠道。此方式不要求把私钥交给 GitHub。
+
+如果还要签发 GitHub 构建来源证明，必须先完成受保护的默认分支、`artifact-signing` 环境和可信的第二位审阅人配置，再设置仓库级 **变量** `ATTEST_REPOSITORY_ID`。这个值是当前仓库的数字标识，不是密码或访问令牌。只有本人维护时，保持这个工作流未启用，不绕过独立审批。
 
 选择 **Actions → Attest clean-remote → Run workflow**，选择 `main`，输入已审查的完整提交 SHA。审核构建结果后由第二人批准签名。工作流将安装包、指定源码快照和摘要清单绑定在一份由 Sigstore 签名的构建来源声明中。使用同次运行提供的证明文件逐件验签。详细环境规则、命令与隐私边界见[制品证明指南](ARTIFACTS.md)。
 
@@ -41,7 +43,7 @@
 - [ ] 已确认仓库可见性、分支规则、公开署名和私下报告入口；未公开部署配置或历史私有归档。
 - [ ] 已保存两个平台的同提交运行结果、CodeQL 首次有效分析以及依赖与密钥告警处置记录。
 - [ ] 已记录撤权、故障恢复、监听范围、升级回退、实际手机跨网和入口证书验证结果。
-- [ ] 已记录签名作业身份、审批结果、安装包与源码摘要、公开的证明及逐件验签记录。
+- [ ] 已记录签名公钥指纹、安装包与源码摘要、逐件验签记录；若另有构建证明，已核对工作流身份、审批结果及证明。
 - [ ] 发布内容与已验文件一致，取得单独发布确认。更换任何一份文件后重新验证。
 
 官方参考：[私下安全报告](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository) · [手动运行工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) · [仓库安全设置](https://docs.github.com/en/code-security/getting-started/quickstart-for-securing-your-repository) · [CodeQL 默认设置](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/configure-code-scanning/configure-code-scanning) · [不可变发布](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)。

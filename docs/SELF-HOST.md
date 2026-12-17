@@ -1,6 +1,8 @@
 # 在自己的服务器部署中继
 
-适用版本：`0.1.0-rc.4` 预发布候选，目标为 Windows DSH `0.3.0-rc.2`。真实手机跨网、安装与升级、混合版本仍需用户按照[演示清单](VERIFICATION.md)确认。建议插件、中继和网页使用同一版本。
+适用版本：`0.1.0` 正式版，目标为 Windows DSH `0.3.0-rc.2`。真实手机跨网、安装与升级、混合版本仍需用户按照[演示清单](VERIFICATION.md)确认。建议插件、中继和网页使用同一版本。
+
+从 rc.4 升级时，保留已有服务配置和设备授权，不必重跑初始化或重新配对。请在自己安排的维护窗口更新中继程序及其配套网页，再重新打开手机页面。仅更新电脑插件无法替换服务器上的网页。
 
 准备一台自己管理的服务器、专用 HTTPS 域名和支持 WebSocket 的反向代理。**只开放中继入口，不要把电脑的 DSH 端口映射到公网。** SSH 登录、主机指纹核对、文件传输和服务托管都由你负责。插件和浏览器不需要 SSH 凭据。
 
@@ -8,12 +10,12 @@
 
 ## 1. 上传并解压
 
-没有本地包时，先[从源码构建](../README.md)。在电脑上记录包的 SHA-256，再用 SFTP 上传。以下 Linux 命令由专用非管理员账户逐条执行，需要 Node.js ≥ 24.22.1 和 tar。先比对摘要，一致后再解压到新目录。
+下载的发布包须先[核对项目签名](ARTIFACTS.md)。自行构建的包请参考[源码构建步骤](../README.md)，不要套用另一份归档的签名。在电脑上记录包的 SHA-256，再用 SFTP 上传。以下 Linux 命令由专用非管理员账户逐条执行，需要 Node.js ≥ 24.22.1 和 tar。先比对摘要，一致后再解压到新目录。
 
 ```sh
-sha256sum ff-workcli-clean-remote-0.1.0-rc.4.tgz
-mkdir clean-remote-rc4 && tar -xzf ff-workcli-clean-remote-0.1.0-rc.4.tgz -C clean-remote-rc4
-cd clean-remote-rc4
+sha256sum ff-workcli-clean-remote-0.1.0.tgz
+mkdir clean-remote-0.1.0 && tar -xzf ff-workcli-clean-remote-0.1.0.tgz -C clean-remote-0.1.0
+cd clean-remote-0.1.0
 node package/lib/relay.js --help
 ```
 
