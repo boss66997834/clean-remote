@@ -5,18 +5,18 @@
 Continue a DeepSeek Harness (DSH) session from your phone’s browser. Check progress, send tasks and respond to approvals. Your computer connects to your own relay, so you can keep the desktop DSH port private. No mobile app is required.
 
 <!-- download:start -->
-**[Download v0.1.1](../../../releases/tag/v0.1.1)** · Windows DSH 0.3.x (from `0.3.0-rc.2`) · [中文](../README.md)
+**[Download v0.1.2](../../../releases/tag/v0.1.2)** · Windows DSH 0.3.x (from `0.3.0-rc.2`) · [中文](../README.md)
 
-Choose `ff-workcli-clean-remote-0.1.1.tgz` and [verify the signatures](ARTIFACTS.md) before installing. The package includes the desktop plugin, relay and mobile web client.
+Choose `ff-workcli-clean-remote-0.1.2.tgz` and [verify the signatures](ARTIFACTS.md) before installing. The package includes the desktop plugin, relay and mobile web client.
 <!-- download:end -->
 
 ## First connection
 
 1. **Server:** Set up a [self-hosted HTTPS relay](SELF-HOST.md) with WebSocket support. Skip this step if you already have one.
-2. **Computer:** Install the `.tgz` in the DSH plugin manager. Open **Settings → clean-remote**. Import the server-generated file, or fill in the [template](access.example.json) with your full HTTPS relay URL (ending in `/`) and one relay access key. Save, select **Test connection**, then turn on **Allow remote access** after both checks pass.
-3. **Phone:** Select **Add a device** on the computer. Scan the QR code in your regular browser and tap **Pair**. Select **Allow** on the computer only if all six digits match. To reconnect, open the relay URL in the same browser.
+2. **Computer:** Install the `.tgz` in the DSH plugin manager. Open **Settings → clean-remote**. Enter your relay URL and access key, or select **Import JSON**. Save, select **Test connection**, then turn on **Allow remote access** after both checks pass.
+3. **Phone:** Select **Add new device** on the computer. Scan the QR code with your regular browser and tap **Pair**. Select **Allow** on the computer only if all six digits match. Next time, open the relay URL in the same browser or use **Scan to reconnect**.
 
-**Upgrading from 0.1.0:** Local archives do not check for releases or update automatically. Download, verify and install the new archive from GitHub Releases. Keep your existing relay and pairings. Do not rerun initialization.
+**Check for updates:** Select **Check for updates** in the plugin details or settings. Only a click contacts GitHub. Nothing installs automatically. Install this version manually if upgrading from an older release. Keep existing pairings. To recognize repeat invitations, also update the [web client on the relay](SELF-HOST.md).
 
 ## Safety
 

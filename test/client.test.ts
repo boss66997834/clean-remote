@@ -42,8 +42,9 @@ test('built settings module loads once, disposes old registrations, and stays ab
     configForms: { get: (id: string) => { assert.equal(id, 'clean-remote'); return {} } },
     slots: {
       inject: (_: string, register: () => void) => register(),
-      register: (e: { name: string; id: string }, component: Icon) => {
-        assert.equal(e.id, 'clean-remote')
+      register: (e: { name: string; id?: string; key?: string }, component: Icon) => {
+        if (e.name === 'plugins.bundle.config') assert.equal(e.key, '@ff-workcli/clean-remote')
+        else assert.equal(e.id, 'clean-remote')
         if (e.name === 'settings.section.icon') icon = component
         entries.add(e.name)
       },
@@ -63,7 +64,7 @@ test('built settings module loads once, disposes old registrations, and stays ab
   await first!()
   assert.equal(locales, 1)
   assert.equal(mounts, 1)
-  assert.deepEqual([...entries], ['settings.section', 'settings.section.icon'])
+  assert.deepEqual([...entries], ['plugins.bundle.config', 'settings.section', 'settings.section.icon'])
   // DSH 0.3 spreads owner props on the component. An exception here causes
   // the renderer to retire this icon while leaving the settings page active.
   assert.ok(icon)

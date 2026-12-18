@@ -40,7 +40,6 @@ export function WaitSettings({ saved, revision, disabled, saving, save, t }: Pro
     </div>
   )
   return <section aria-label={t('waitTitle')}>
-    <h3>{t('waitTitle')}</h3>
     <div className="card waits">
       <div className="row">
         <div className="grow">{t('relayWait')}<p>{t('relayWaitHint')}</p></div>

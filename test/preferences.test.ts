@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseEnv } from 'node:util'
-import { ACCESS_EXAMPLE, canSaveKey, canStart, invalidWait, readAccessDraft, waitFields } from '../src/client/drafts.ts'
+import { canSaveKey, canStart, invalidWait, readAccessDraft, waitFields } from '../src/client/drafts.ts'
 import { ConfigurationError, relayConfig } from '../src/relay/config.ts'
 import { encodeAccessFile, MAX_ACCESS_BYTES, parseAccessFile, validAccessKey } from '../src/protocol/access.ts'
 import { formatPairingLink, newInvite, parsePairingLink } from '../src/protocol/auth.ts'
@@ -15,7 +15,6 @@ const key = base64url(randomBytes(32))
 test('public templates require both replacements and map to the same relay and key', async () => {
   const desktop = readFileSync(new URL('../docs/access.example.json', import.meta.url), 'utf8')
   const server = readFileSync(new URL('../.env.example', import.meta.url), 'utf8')
-  assert.ok(desktop === ACCESS_EXAMPLE)
   const fill = (text: string, address: string, secret: string) => text
     .replace('https://<your-domain>/remote/', address).replace('<your-relay-key>', secret)
   for (const [address, secret] of [['https://<your-domain>/remote/', '<your-relay-key>'],

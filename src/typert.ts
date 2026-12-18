@@ -22,6 +22,7 @@ const method = (name: string, parameters: readonly ReturnType<typeof parameter>[
 })
 
 export const descriptors = [
+  method('checkUpdate', [], 'UpdateCheck'),
   method('status'),
   method('retry'),
   method('test', [], 'RelayTest'),

@@ -21,6 +21,13 @@ export function parseHostPath(path: string): { hostId: string; rest: string } | 
   return match === null ? undefined : { hostId: match[1]!, rest: match[2]! }
 }
 
+/** A pasted return URL must name a host on this exact relay mount, never an app resource. */
+export function returnHost(url: URL, base: URL): string | undefined {
+  if (url.origin !== base.origin || url.username || url.password || url.search || url.hash || !url.pathname.startsWith(base.pathname)) return
+  const target = parseHostPath(url.pathname.slice(base.pathname.length))
+  return target?.rest === '' ? target.hostId : undefined
+}
+
 export interface BridgeRequest {
   readonly method: string
   /** Path and query on the Host, e.g. `/api/file?path=…`. */

@@ -59,6 +59,24 @@ async function setup(t: TestContext) {
   }
 }
 
+test('opening settings stays offline, concurrent manual checks share a lookup and unloading cancels it', async t => {
+  const env = await setup(t)
+  let count = 0
+  t.mock.method(globalThis, 'fetch', async (_url: string, { signal }: RequestInit) => {
+    count++
+    return new Promise<Response>((_, reject) => signal!.addEventListener('abort', () => reject(new TypeError()), { once: true }))
+  })
+  const { fiber, service } = await env.load()
+  assert.equal((await service.status()).state, 'off')
+  assert.equal(count, 0)
+  const before = env.reads
+  const checks = [service.checkUpdate(), service.checkUpdate()]
+  assert.equal(count, 1)
+  assert.equal(env.reads, before)
+  await fiber.dispose()
+  for (const result of await Promise.all(checks)) assert.deepEqual(result, { state: 'error', reason: 'timeout' })
+})
+
 test('local management: disabled by default, no identity until needed', async t => {
   const { home, load } = await setup(t)
   const { service } = await load()

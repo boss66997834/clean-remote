@@ -10,6 +10,7 @@ import { validAccessKey } from './protocol/access.ts'
 import { DEFAULT_HOST_LABEL } from './protocol/constants.ts'
 import { DEFAULT_TIMING, MAX_WAIT, MIN_TIMEOUT, timing, type Timing } from './protocol/timing.ts'
 import { createHostAdapter, type DshServices } from './host/adapter.ts'
+import { checkRelease, type UpdateCheck } from './host/updates.ts'
 import { relayBase } from './protocol/relay.ts'
 import { probe, type Admission, type LinkState } from './relay-link/link.ts'
 import { RemoteAccess, type RemoteAccessStatus } from './remote-access.ts'
@@ -79,6 +80,8 @@ export default class CleanRemoteDevices extends TypertRemoteService {
   // offline marker and the owner temporarily selected a different address.
   private readonly suspended = new Map<string, HostStore>()
   private testing: Promise<RelayTest> | undefined
+  private readonly updateLifetime = new AbortController()
+  private checkingUpdate?: Promise<UpdateCheck>
   private probeController: AbortController | undefined
   private check: CheckProgress | undefined
   private active: { relay: string; hostName: string } | undefined
@@ -110,9 +113,16 @@ export default class CleanRemoteDevices extends TypertRemoteService {
     restart()
     ctx.effect(() => () => {
       this.disposed = true
+      this.updateLifetime.abort()
       restart()
       return this.settled
     })
+  }
+
+  @Remote
+  async checkUpdate(): Promise<UpdateCheck> {
+    return this.checkingUpdate ??= checkRelease(__CLEAN_REMOTE_VERSION__, this.updateLifetime.signal)
+      .finally(() => { this.checkingUpdate = undefined })
   }
 
   @Remote

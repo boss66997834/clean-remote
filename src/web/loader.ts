@@ -2,9 +2,9 @@
 import { MAX_DEVICE_NAME, parsePairingLink, type PairingLink } from '../protocol/auth.ts'
 import { ChannelClosed } from '../protocol/channel.ts'
 import { Close } from '../protocol/close-codes.ts'
-import { appPath, hostPath, parseHostPath, type BridgeRequest, type BridgeResponse, type FetchMessage, type RemoteTunnel } from './bridge.ts'
+import { appPath, hostPath, parseHostPath, returnHost, type BridgeRequest, type BridgeResponse, type FetchMessage, type RemoteTunnel } from './bridge.ts'
 import { HostLink, pair, Refused, type HostLinkState } from './connection.ts'
-import { forgetHost, pairedHost, pairedHosts, rememberHost, rememberTiming, type PairedHost } from './hosts.ts'
+import { forgetHost, pairedHost, pairedHosts, pairingTarget, rememberHost, rememberTiming, withPairingLock, type PairedHost } from './hosts.ts'
 import { fill, fillWait, textFor } from './text.ts'
 
 type Child = Node | string | false | undefined
@@ -73,8 +73,13 @@ function form(submit: () => void, label: string, ...children: Child[]): HTMLForm
 
 // ---- the base URL: paired computers and pairing ----
 
+let entryRevision = 0
+let submitting = false
+
 async function home(): Promise<void> {
+  const revision = ++entryRevision
   const hosts = await pairedHosts()
+  if (page.signal.aborted || revision !== entryRevision) return
   if (hosts.length === 1 && !new URLSearchParams(location.search).has('list')) return location.replace(hostPath(hosts[0]!.hostId))
   const paste = h('input', { type: 'url', placeholder: text.pastePlaceholder, autocomplete: 'off', spellcheck: false, dir: 'ltr' })
   const error = h('p', { role: 'alert', id: 'link-error' })
@@ -88,15 +93,17 @@ async function home(): Promise<void> {
   const go = (): void => {
     let url: URL
     try { url = new URL(paste.value.trim()) } catch { return invalid(text.badLink) }
+    const target = returnHost(url, base)
+    if (target) return location.replace(hostPath(target))
     const link = parsePairingLink(url.hash)
     if (!link || url.username || url.password || url.search) return invalid(text.badLink)
     if (url.origin !== base.origin || url.pathname !== base.pathname) return invalid(text.wrongRelay)
     paste.value = ''
-    showPairing(link, url.href)
+    void showPairing(link, url.href)
   }
   const remove = async (host: PairedHost): Promise<void> => {
     if (!confirm(fill(text.confirmForget, { name: host.name }))) return
-    try { await forgetHost(host.hostId); await home() } catch { show(text.storage, back()) }
+    try { await forgetHost(host); if (revision === entryRevision) await home() } catch { show(text.storage, back()) }
   }
   show(hosts.length ? text.hosts : text.first,
     hosts.length === 0 ? note(text.noHosts) : h('ul', {}, ...hosts.map(host => h('li', {},
@@ -119,7 +126,24 @@ function deviceName(): string {
   return [device, browser].filter(Boolean).join(' ') || 'Browser'
 }
 
-function showPairing(link: PairingLink, href: string): void {
+// Both QR links and pasted invitations enter here, before any iOS prompt or key generation.
+async function resumeIfKnown(link: PairingLink, signal: AbortSignal): Promise<boolean> {
+  const revision = entryRevision
+  try {
+    const target = await pairingTarget(link)
+    if (signal.aborted || revision !== entryRevision) return true
+    if (target === 'new') return false
+    if (target === 'resume') location.replace(hostPath(link.hostId))
+    else show(text.keyConflict, back())
+  } catch { if (!signal.aborted && revision === entryRevision) show(text.storage, back()) }
+  return true
+}
+
+async function showPairing(link: PairingLink, href: string): Promise<void> {
+  if (submitting || page.signal.aborted) return
+  entryRevision++
+  show(text.checkingPairing, back(text.cancel))
+  if (await resumeIfKnown(link, page.signal)) return
   if (isIos() && !standalone()) {
     const result = h('p', { role: 'status' })
     const copy = button(text.copyLink, async () => {
@@ -138,11 +162,9 @@ function showPairingForm(link: PairingLink): void {
   const { signal } = controller
   const cancel = button(text.cancel, () => { controller.abort(); show(text.cancelled, back()) })
   let started = false
-  const start = async (): Promise<void> => {
-    if (started) return
-    started = true
-    const abort = (): void => controller.abort()
-    page.signal.addEventListener('abort', abort, { once: true })
+  const submit = async (): Promise<void> => {
+    // Another tab may have completed pairing while this form was open.
+    if (await resumeIfKnown(link, signal)) return
     const wait = h('p')
     show(text.pairing, wait, cancel)
     try {
@@ -151,12 +173,29 @@ function showPairingForm(link: PairingLink): void {
         live.textContent = `${text.confirmTitle} ${code.split('').join(' ')}`
       }, signal, until => countdown(wait, text.authenticating, until))
       if (signal.aborted) return
-      show(text.paired)
-      try { await rememberHost(host) } catch { return show(text.storage, back()) }
-      if (!signal.aborted) location.replace(hostPath(host.hostId))
+      try { await rememberHost(host) } catch (error) {
+        if (error instanceof DOMException && error.name === 'ConstraintError' && await resumeIfKnown(link, signal)) return
+        if (!signal.aborted) show(text.notSaved, back())
+        return
+      }
+      if (!signal.aborted) { show(text.paired); location.replace(hostPath(host.hostId)) }
     } catch (error) {
       if (!signal.aborted) show(failure(error), back())
+    }
+  }
+  const start = async (): Promise<void> => {
+    if (started || submitting || page.signal.aborted) return
+    started = true
+    submitting = true
+    const abort = (): void => controller.abort()
+    page.signal.addEventListener('abort', abort, { once: true })
+    try {
+      const claimed = await withPairingLock(link.hostId, submit)
+      if (!claimed && !signal.aborted) show(text.pairingElsewhere, back())
+    } catch {
+      if (!signal.aborted) show(text.storage, back())
     } finally {
+      submitting = false
       live.textContent = ''
       page.signal.removeEventListener('abort', abort)
     }
@@ -168,7 +207,7 @@ function showPairingForm(link: PairingLink): void {
 
 async function openHost(hostId: string): Promise<void> {
   const host = await pairedHost(hostId)
-  if (!host) return location.replace('?list')
+  if (!host) return show(text.notPaired, note(text.noHosts), back(text.list))
   const { signal } = page
   // Keep even old paired names out of browser history and tab previews.
   document.title = text.title
@@ -266,7 +305,9 @@ function status(host: PairedHost, link: HostLink, state: HostLinkState): void {
   const frame = main.querySelector('iframe')
   bar.hidden = true
   if (state.state === 'unpaired' || state.state === 'denied') {
-    if (state.state === 'unpaired') void forgetHost(host.hostId).catch(() => { live.textContent = text.storage })
+    if (state.state === 'unpaired' && (state.reason === 'revoked' || state.reason === 'unknown-device')) {
+      void forgetHost(host).catch(() => { live.textContent = text.storage })
+    }
     show(state.state === 'denied' ? text.denied : text.refused[state.reason] ?? text.denied, back())
     page.abort()
     return
@@ -321,19 +362,25 @@ function notice(message: string, allowReload = true): void {
   banner.hidden = false
 }
 
-async function boot(): Promise<void> {
+async function boot(fragmentChange = false): Promise<void> {
   const href = location.href
   const hash = location.hash
   if (hash) history.replaceState(null, '', location.pathname + location.search)
+  // A new fragment can arrive without a document load. Never replace an active connection or approval.
+  if (fragmentChange && (!hash || submitting || page.signal.aborted || location.pathname !== base.pathname)) return
   if (!isSecureContext || base.origin !== location.origin) return show(text.secure)
   if (!('serviceWorker' in navigator) || !crypto.subtle || !Promise.withResolvers) return show(text.noServiceWorker)
   if (!('indexedDB' in window)) return show(text.storage)
   if (hash) {
     const link = parsePairingLink(hash)
-    if (!link || location.pathname !== base.pathname || location.search) return show(text.badLink, back())
+    if (!link || location.pathname !== base.pathname || location.search) {
+      entryRevision++
+      return show(text.badLink, back())
+    }
     return showPairing(link, href)
   }
   const target = parseHostPath(location.pathname.slice(base.pathname.length))
   return target !== undefined && target.rest === '' ? openHost(target.hostId) : home()
 }
+addEventListener('hashchange', () => { void boot(true).catch(() => show(text.storage, back())) })
 void boot().catch(() => show(text.storage, back()))

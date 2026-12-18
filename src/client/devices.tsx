@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react'
 import { encode } from 'uqr'
 import type { PanelStatus } from '../plugin.ts'
+import { hostPath } from '../web/bridge.ts'
 import type { Result, Service, Translate } from './index.tsx'
 import type { Key } from './locale.ts'
 
 type Running = Extract<PanelStatus, { state: 'on' }>
 interface Props {
   status?: PanelStatus
+  relay?: string
   enabled: boolean
   service: Service
   confirmEnable?: () => void
@@ -69,18 +71,37 @@ function Invitation({ invite, cancel, busy, t }: {
   )
 }
 
-export function Devices({ status, enabled, service, act, busy, t, confirmEnable, cancelEnable }: Props) {
+function Reconnect({ address, t }: { address: string; t: Translate }) {
+  const [copied, setCopied] = useState<boolean>()
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(address); setCopied(true) }
+    catch { setCopied(false) }
+  }
+  return <div className="row">
+    <QrCode text={address} label={t('returnQr')} />
+    <div className="stack grow">
+      <p>{t('returnHint')}</p>
+      <button type="button" onClick={copy}>{t(copied ? 'returnCopied' : 'copyReturn')}</button>
+      {copied === false && <input aria-label={t('copyReturn')} readOnly value={address} onFocus={event => event.currentTarget.select()} />}
+    </div>
+  </div>
+}
+
+export function Devices({ status, relay, enabled, service, act, busy, t, confirmEnable, cancelEnable }: Props) {
   const [revoking, setRevoking] = useState<string>()
+  const [showReturn, setShowReturn] = useState(false)
   const running = enabled && status?.state === 'on' ? status : undefined
   const online = running?.link.state === 'online'
   const invite = running?.invite
   const hostId = status?.hostId
+  // This URL is only a locator. It contains no invitation, key or query string.
+  const reconnect = running?.devices.length && relay ? relay + hostPath(running.hostId) : undefined
   const paused = status?.state === 'paused'
   const pendingRemoval = paused ? status.pendingRemoval : undefined
   const confirming = !pendingRemoval && status?.devices?.some(device => device.key === revoking)
   return (
     <>
-      {!paused && <section aria-label={t('pairing')}>
+      {enabled && !paused && <section aria-label={t('pairing')}>
         <h3>{t('pairing')}</h3>
         <div className="card">
           {running?.pending.map(device => (
@@ -92,22 +113,29 @@ export function Devices({ status, enabled, service, act, busy, t, confirmEnable,
               <div className="row">
                 <bdi dir="ltr" className="code">{device.code.slice(0, 3)} {device.code.slice(3)}</bdi>
                 <div className="actions">
-                  <button type="button" disabled={busy} onClick={() => act(() => service.decide(device.key, false))}>{t('decline')}</button>
+                  <button type="button" disabled={busy} aria-label={`${t('decline')} · ${device.name || t('unnamed')} · ${device.code}`}
+                    onClick={() => act(() => service.decide(device.key, false))}>{t('decline')}</button>
                   <button type="button" className="primary" disabled={busy || !/^\d{6}$/.test(device.code)}
+                    aria-label={`${t('approve')} · ${device.name || t('unnamed')} · ${device.code}`}
                     onClick={() => act(() => service.decide(device.key, true))}>{t('approve')}</button>
                 </div>
               </div>
             </div>
           ))}
           {invite ? <Invitation key={invite.expiresAt} invite={invite} busy={busy} t={t} cancel={() => act(() => service.cancelInvite())} />
-            : !running?.pending.length && <div className="row">
-              <p className="grow">{t(online ? 'addDeviceHint' : 'addDeviceOffline')}</p>
-              <button type="button" disabled={!online || busy} className={online ? 'primary' : undefined}
-                onClick={() => act(() => service.createInvite())}>{t('addDevice')}</button>
-            </div>}
+            : !running?.pending.length && <>
+              <div className="row">
+                {online && reconnect ? <button type="button" className="primary" aria-expanded={showReturn}
+                  onClick={() => setShowReturn(value => !value)}>{t(showReturn ? 'hideCode' : 'returnCode')}</button>
+                  : <p className="grow">{t(online ? 'addDeviceHint' : 'addDeviceOffline')}</p>}
+                <button type="button" disabled={!online || busy} className={online && !reconnect ? 'primary' : undefined}
+                  onClick={() => { setShowReturn(false); act(() => service.createInvite()) }}>{t('addDevice')}</button>
+              </div>
+              {online && reconnect && showReturn && <Reconnect key={reconnect} address={reconnect} t={t} />}
+            </>}
         </div>
       </section>}
-      {hostId && status?.devices && <section aria-label={t('devices')}>
+      {hostId && status?.devices && (paused || status.devices.length > 0) && <section aria-label={t('devices')}>
         <h3>{t('devices')}</h3>
         <div className="card">
           {paused ? <p role="alert">{t(pendingRemoval ? 'removeFailed' : 'reviewDevices')}</p>
@@ -125,11 +153,14 @@ export function Devices({ status, enabled, service, act, busy, t, confirmEnable,
               </div>
               {!pendingRemoval && (revoking === device.key ? <div className="actions">
                 <button type="button" disabled={busy} onClick={() => setRevoking(undefined)}>{t('cancel')}</button>
-                <button type="button" className="danger" disabled={busy} onClick={() => {
+                <button type="button" className="danger" disabled={busy}
+                  aria-label={`${t('confirmRevoke')} · ${device.name || t('unnamed')} · ${time(device.pairedAt, t)}`} onClick={() => {
                   setRevoking(undefined)
                   act(() => service.revoke(device.key, hostId), 'revoked')
                 }}>{t('confirmRevoke')}</button>
-              </div> : <button type="button" className="danger" disabled={busy} onClick={() => setRevoking(device.key)}>{t('revoke')}</button>)}
+              </div> : <button type="button" className="danger" disabled={busy}
+                aria-label={`${t('revoke')} · ${device.name || t('unnamed')} · ${time(device.pairedAt, t)}`}
+                onClick={() => setRevoking(device.key)}>{t('revoke')}</button>)}
             </div>
           ))}
           {paused && !enabled && <div className="actions">

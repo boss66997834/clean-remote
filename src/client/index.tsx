@@ -8,9 +8,10 @@ import { relayBase } from '../protocol/relay.ts'
 import { timing, type Timing } from '../protocol/timing.ts'
 import TYPERT, { ACCESS_KEY_REF } from '../typert.ts'
 import { Devices } from './devices.tsx'
-import { ACCESS_EXAMPLE, canSaveKey, canStart, readAccessDraft, type KeyDraft, type Operation } from './drafts.ts'
+import { canSaveKey, canStart, readAccessDraft, type KeyDraft, type Operation } from './drafts.ts'
 import { dictionaries, NS, type Key } from './locale.ts'
 import { styles } from './styles.ts'
+import { UpdateCard } from './updates.tsx'
 import { Checks, Countdown, WaitSettings } from './waits.tsx'
 
 export const inject = ['slots', 'locale', 'remote', 'remote.credentials', 'configForms']
@@ -31,6 +32,7 @@ interface ConfigForm {
 
 export type Result<T = PanelStatus> = Promise<{ ok: true; value: T } | { ok: false }>
 export interface Service {
+  checkUpdate(): Result<import('../host/updates.ts').UpdateCheck>
   status(): Result
   retry(): Result
   test(): Result<RelayTest>
@@ -96,7 +98,7 @@ function RemoteSettings(props: Props) {
   return (
     <div className="ff-selfhost">
       <style>{styles}</style>
-      <header><h2><SectionIcon size={19} />{t('title')}</h2><p>{t('intro')}</p></header>
+      <UpdateCard service={props.service} t={t} heading={<h2><SectionIcon size={19} />{t('title')}</h2>} />
       {snapshot.status === 'loading' ? <p role="status">{t('loading')}</p>
         : snapshot.status !== 'ready' || !snapshot.value ? <p role="alert">{t('unavailable')}</p>
           : <Panel {...props} snapshot={snapshot} settings={snapshot.value} />}
@@ -135,10 +137,12 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
   const conflict = dirty && fields.revision !== snapshot.revision
   const configured = !!savedRelay && key?.configured === true
   const locked = !!busy || !snapshot.writable || paused
-  const requiresKey = changedRelay || !key?.configured
+  const requiresKey = changedRelay || !configured
   const canSave = !!relay && !!key && !locked && !conflict && dirty && canSaveKey(keyDraft, requiresKey, key.writable)
   const canGenerate = !enabled && !locked && !!key?.writable && !!relay && !conflict && requiresKey &&
     (keyDraft === 'empty' || keyDraft === 'reenter')
+  const staged = keyDraft === 'imported' || keyDraft === 'generated'
+  const retained = !requiresKey && keyDraft === 'empty'
 
   useEffect(() => {
     let live = true
@@ -304,60 +308,53 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
         </div>
         {confirmingEnable && <p role="alert">{t('reviewBeforeEnable')}</p>}
         <div className="stack">
-          <details><summary>{t('sample')}</summary>
-            <p>{t('sampleHint')}</p>
-            <code className="sample" dir="ltr">{ACCESS_EXAMPLE}</code>
-            <a download="access.example.json" href={'data:application/json;charset=utf-8,' + encodeURIComponent(ACCESS_EXAMPLE)}>{t('downloadSample')}</a>
-            <p>{t('sampleSave')}</p>
-          </details>
-          {enabled || paused ? <div><bdi>{savedRelay}</bdi>{settings.hostName && <> · <bdi>{settings.hostName}</bdi></>}<p>{t(paused ? enabled ? 'turnOffFirst' : 'keepOff' : 'editHint')}</p></div>
-            : <>
-              <div className="stack setup">
-                <div className="actions">
-                  <input hidden type="file" ref={selectFile} accept=".json,application/json" onChange={event => {
-                    const file = event.currentTarget.files?.[0]
-                    event.currentTarget.value = ''
-                    if (file) loadFile(file)
-                  }} />
-                  <button type="button" disabled={locked || !key?.writable || conflict} onClick={() => selectFile.current?.click()}>{t('import')}</button>
-                  <span>{t('manual')}</span>
-                </div>
-                <p>{t('importHint')}</p>
-                <details><summary>{t('howTo')}</summary>
-                  <p>{t('howToHint')}</p>
-                  <code dir="ltr">node package/lib/relay.js init --url https://relay.example.org/remote/ --dir "$HOME/.clean-remote"</code>
-                  <p>{t('howToTransfer')}</p>
-                  <p>{t('advancedHint')}</p>
-                  <button type="button" disabled={!canGenerate}
-                    onClick={generate}>{t('generate')}</button>
-                </details>
-              </div>
+          {!confirmingEnable && <>
+            <div className="relay-input">
               <label className="field">{t('relay')}
                 <input type="url" autoComplete="off" spellCheck={false} placeholder={t('relayExample')}
-                  disabled={locked} value={fields.relay} aria-invalid={!!fields.relay && !relay}
+                  disabled={locked || enabled} value={fields.relay} aria-invalid={!!fields.relay && !relay}
                   onChange={event => { clearPassword(keyDraft !== 'empty'); edit({ relay: event.currentTarget.value }) }} />
-                <span>{t(fields.relay && !relay ? 'invalidRelay' : 'relayHint')}</span>
               </label>
-              {keyDraft === 'imported' || keyDraft === 'generated' ? <div className="stack">
-                <p role="status" className="notice">{t(keyDraft === 'imported' ? 'imported' : 'generated')}</p>
-                <strong><bdi dir="ltr">{relay}</bdi></strong>
-                {key?.configured && <p>{t('replace')}</p>}
-              </div> : <label className="field">{t('accessKey')}
-                <input type="password" autoComplete="new-password" spellCheck={false} ref={password}
-                  disabled={locked || !key?.writable} aria-invalid={keyDraft === 'invalid'}
-                  onChange={event => {
-                    const value = event.currentTarget.value
-                    setKeyDraft(!value ? 'empty' : validAccessKey(value) ? 'valid' : 'invalid')
-                    edit({})
-                  }} />
-                <span>{t(key && !key.writable ? 'keyReadOnly' : keyDraft === 'reenter' && !busy ? 'keyReenter' : keyDraft !== 'empty' ? 'keyHint'
-                  : changedRelay && key?.configured ? 'keyChanged' : key?.configured ? 'keySet' : 'keyHint')}</span>
-              </label>}
-              <label className="field">{t('hostName')}
-                <input type="text" autoComplete="off" maxLength={64} placeholder={t('hostPlaceholder')}
-                  disabled={locked} value={fields.hostName} onChange={event => edit({ hostName: event.currentTarget.value })} />
-              </label>
-            </>}
+              {!enabled && !paused && <>
+                <input hidden type="file" ref={selectFile} accept=".json,application/json" onChange={event => {
+                  const file = event.currentTarget.files?.[0]
+                  event.currentTarget.value = ''
+                  if (file) loadFile(file)
+                }} />
+                <button type="button" title={t('importHint')} disabled={locked || !key?.writable || conflict}
+                  onClick={() => selectFile.current?.click()}>{t('import')}</button>
+              </>}
+            </div>
+            {fields.relay && !relay && <p role="alert">{t('invalidRelay')}</p>}
+            <label className="field">{t('accessKey')}
+              <input type="password" autoComplete="new-password" spellCheck={false} ref={password}
+                placeholder={t(staged ? 'keyStaged' : retained ? enabled || paused ? 'keySaved' : 'keySet' : 'keyPlaceholder')}
+                disabled={locked || enabled || !key?.writable} aria-invalid={keyDraft === 'invalid'}
+                onChange={event => {
+                  pending.current = undefined
+                  const value = event.currentTarget.value
+                  setKeyDraft(!value ? 'empty' : validAccessKey(value) ? 'valid' : 'invalid')
+                  edit({})
+                }} />
+              {keyDraft === 'invalid' && <span>{t('keyHint')}</span>}
+              {keyDraft === 'reenter' && !busy && <span role="status">{t('keyReenter')}</span>}
+              {keyDraft === 'empty' && changedRelay && key?.configured && <span>{t('keyChanged')}</span>}
+              {!enabled && key && !key.writable && <span>{t('keyReadOnly')}</span>}
+            </label>
+            {staged && <p role="status" className="notice">{t(keyDraft === 'imported' ? 'imported' : 'generated')} {key?.configured && t('replace')}</p>}
+            {enabled || paused ? <p>{settings.hostName && <><bdi>{settings.hostName}</bdi> · </>}{t(paused ? enabled ? 'turnOffFirst' : 'keepOff' : 'editHint')}</p>
+              : <details>
+                <summary>{t('moreOptions')}</summary>
+                <label className="field">{t('hostName')}
+                  <input type="text" autoComplete="off" maxLength={64} placeholder={t('hostPlaceholder')}
+                    disabled={locked} value={fields.hostName} onChange={event => edit({ hostName: event.currentTarget.value })} />
+                </label>
+                {canGenerate && <div className="actions">
+                  <button type="button" onClick={generate}>{t('generate')}</button>
+                  <p className="grow">{t('advancedHint')}</p>
+                </div>}
+              </details>}
+          </>}
           {!snapshot.writable && <p>{t('readOnly')}</p>}
           {key === null && <div className="actions">
             <p role="alert">{t('keyUnavailable')}</p>
@@ -365,8 +362,8 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
           </div>}
           {!busy && conflict && error !== 'changed' && <p role="alert">{t('changed')}</p>}
           {relay?.startsWith('http:') && <p>{t('loopback')}</p>}
-          {!paused && <div className="actions">
-            {!enabled && <button type="button" className={canSave ? 'primary' : undefined} disabled={!canSave} onClick={save}>{t(busy === 'save' ? 'saving' : keyDraft === 'imported' || keyDraft === 'generated' ? 'confirmSave' : 'save')}</button>}
+          {!paused && !confirmingEnable && <div className="actions">
+            {!enabled && <button type="button" className={canSave ? 'primary' : undefined} disabled={!canSave} onClick={save}>{t(busy === 'save' ? 'saving' : staged ? 'confirmSave' : 'save')}</button>}
             <button type="button" className={next === 'testNext' ? 'primary' : undefined} disabled={!!busy || dirty || !configured} onClick={test}>{t(busy === 'test' ? 'testing' : 'test')}</button>
             {dirty && <button type="button" disabled={!!busy} onClick={reset}>{t('cancel')}</button>}
           </div>}
@@ -377,10 +374,12 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
         </div>
       </section>
       {error === 'actionFailed' && <p role="alert">{t(error)}</p>}
-      <Devices key={status?.hostId} status={status} enabled={enabled} service={service} act={act}
+      <Devices key={status?.hostId} status={status} relay={savedRelay} enabled={enabled} service={service} act={act}
         confirmEnable={confirmingEnable && configured && !locked ? toggle : undefined} cancelEnable={() => setEnableReview(undefined)}
         busy={!canStart(busy, 'device', enabled) || (changedRelay && !paused)} t={t} />
-      <WaitSettings saved={timing(settings)} revision={snapshot.revision} disabled={locked || dirty} saving={busy === 'waits'} save={saveTiming} t={t} />
+      <details><summary>{t('waitTitle')}</summary>
+        <WaitSettings saved={timing(settings)} revision={snapshot.revision} disabled={locked || dirty} saving={busy === 'waits'} save={saveTiming} t={t} />
+      </details>
     </>
   )
 }
@@ -406,6 +405,9 @@ export async function apply(ctx: Surface): Promise<(() => Promise<void>) | undef
   const section = ctx.inject(['remote.cleanRemoteDevices'], surface => {
     const form = surface.configForms.get(ENTRY)
     const { cleanRemoteDevices: service, credentials } = surface.remote
+    surface.slots.inject('plugins.bundle.config', () => surface.slots.register({
+      name: 'plugins.bundle.config', key: TYPERT.package,
+    }, () => <div className="ff-selfhost"><style>{styles}</style><UpdateCard service={service} t={t} /></div>))
     surface.slots.inject('settings.section', () => surface.slots.register({
       name: 'settings.section', id: ENTRY, order: 16, label: () => t('title'), locale: NS,
       inject: () => ({ form, service, credentials }),

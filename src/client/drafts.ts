@@ -1,11 +1,6 @@
 import { MAX_ACCESS_BYTES, parseAccessFile, type AccessSettings } from '../protocol/access.ts'
 import { MIN_TIMEOUT, validSeconds, type Timing } from '../protocol/timing.ts'
 
-// Public sample only. Do not serialize the form, the user's import or a stored credential.
-export const ACCESS_EXAMPLE = JSON.stringify({
-  format: 'clean-remote/v1', relay: 'https://<your-domain>/remote/', accessKey: '<your-relay-key>',
-}, null, 2) + '\n'
-
 export type KeyDraft = 'empty' | 'invalid' | 'valid' | 'imported' | 'generated' | 'reenter'
 
 // Losing a proposed replacement is not permission to silently reuse a saved key.

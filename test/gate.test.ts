@@ -45,7 +45,8 @@ test('only reviewed actions reach the gateway, over either transport', async () 
   for (const endpoint of [
     'session/modelCatalog', 'session/initializeDefaultModel', 'models/initializeDefaultModel', 'commands/execute',
     'permissionPresets/set', 'workspace/archiveAllSessions', 'terminal/create', 'cuaAccess/set', 'settings/replace',
-    'pluginManager/installBundle', 'actionCards/act', 'credentials/set', 'credentials/describe', 'remoteConnection/create',
+    'pluginManager/installBundle', 'pluginManager/updateBundle', 'cleanRemoteDevices/checkUpdate',
+    'actionCards/act', 'credentials/set', 'credentials/describe', 'remoteConnection/create',
     'deviceHub/list', 'cleanRemoteDevices/createInvite', 'cleanRemoteDevices/decide', 'cleanRemoteDevices/revoke',
     'schedule/update', 'calendar/deleteEvent', 'desktopFiles/open', 'unreviewed/extension',
   ]) {

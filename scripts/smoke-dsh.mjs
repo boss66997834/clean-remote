@@ -1,4 +1,4 @@
-/** Run inside Node from a DSH installation. No profile, real models, saved credentials or external addresses. */
+/** Run inside DSH Node. No profile or real credentials. Only --check-github opts into public requests. */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -160,6 +160,12 @@ try {
     assert.equal(result.ok, true, action + ': ' + result.error?.code)
     return result.value
   }
+  if (process.argv[3] === '--check-github') {
+    const release = await local('checkUpdate')
+    console.log(`GitHub: running ${pkg.version}; stable ${release.latest ?? 'unknown'}; ${release.state}; compatible ${release.compatible ?? 'unknown'}`)
+    assert.notEqual(release.state, 'error', release.reason)
+    assert.equal(typeof release.compatible, 'boolean')
+  }
   async function connectDevice(paired, device, withInvite) {
     socket = new WebSocket(url.replace('http:', 'ws:') + RELAY_PATHS.connect + paired.hostId)
     await new Promise((done, fail) => {
@@ -218,7 +224,7 @@ try {
   const wrongMethod = { ...request('credentials/set'), url: '/api/models/catalog' }
   assert.equal((await (await client.fetch(wrongMethod)).json()).result.error.code, 'gateway/bad-request')
   for (const denied of ['models/initializeDefaultModel', 'credentials/describe', 'terminal/create', 'cleanRemoteDevices/status',
-    'cleanRemoteDevices/revoke', 'cleanRemoteDevices/recover', 'permissionPresets/set']) {
+    'cleanRemoteDevices/revoke', 'cleanRemoteDevices/recover', 'cleanRemoteDevices/checkUpdate', 'pluginManager/installBundle', 'permissionPresets/set']) {
     assert.equal((await invoke(denied)).error.code, 'remote-access/forbidden')
   }
   console.log('PASS encrypted DSH resource load + real ModelController; mutations and device administration denied')

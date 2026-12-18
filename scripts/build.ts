@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { build, type BuildOptions } from 'esbuild'
 
 const root = new URL('../', import.meta.url)
-const manifest = JSON.parse(await readFile(new URL('package.json', root), 'utf8')) as { name: string }
+const manifest = JSON.parse(await readFile(new URL('package.json', root), 'utf8')) as { name: string; version: string }
 const LICENSES = new Set(['MIT', 'ISC', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause'])
 // For ISC packages that ship no license file; the notice must still travel with the code.
 const ISC = `Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is
@@ -29,11 +29,13 @@ const web: BuildOptions = { ...common, platform: 'browser', target: ['es2022', '
 
 await rm(new URL('lib/', root), { recursive: true, force: true })
 const results = await Promise.all([
-  build({ ...node, entryPoints: ['src/plugin.ts'], outfile: 'lib/index.js', external: ['@deepseek-ai/*'] }),
+  build({ ...node, entryPoints: ['src/plugin.ts'], outfile: 'lib/index.js', external: ['@deepseek-ai/*'],
+    define: { __CLEAN_REMOTE_VERSION__: JSON.stringify(manifest.version) } }),
   build({ ...node, entryPoints: ['src/typert.ts'], outfile: 'lib/typert.js' }),
   // The settings page, in the module format DSH clients load plugin pages in.
   build({
     ...web, entryPoints: ['src/client/index.tsx'], outfile: 'lib/client.js', format: 'cjs', target: 'es2022', jsx: 'automatic',
+    define: { __CLEAN_REMOTE_VERSION__: JSON.stringify(manifest.version) },
     external: ['react', 'react/*', 'react-dom', 'react-dom/*'],
     banner: { js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(manifest.name)}, factory: (require) => { var module = { exports: {} }; var exports = module.exports;` },
     footer: { js: 'return module.exports; } });' },
@@ -54,7 +56,7 @@ await cp(new URL('src/web/static/', root), new URL('lib/web/', root), { recursiv
 
 // Each bundled package directory, nested ones included.
 const bundled = new Set<string>()
-const peerImports = new Set(['react', 'react/jsx-runtime', '@deepseek-ai/dsh-home-paths', '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/schemastery'])
+const peerImports = new Set(['react', 'react/jsx-runtime', '@deepseek-ai/dsh-home-paths', '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/dsh-app-boot', '@deepseek-ai/schemastery'])
 for (const { metafile } of results) {
   for (const output of Object.values(metafile!.outputs)) {
     for (const edge of output.imports) {

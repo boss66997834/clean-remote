@@ -313,9 +313,70 @@ test('the owner has a separate approval window; only ready returns the browser k
   assert.ok(sockets[0]![0].closed)
 })
 
-test('a delayed timing write updates only the existing pairing, never a removed or replaced key', async t => {
+test('repeat invitations use a matching browser identity, never just a computer name or ID', async t => {
+  const { host, link, accept } = await fixture(t)
+  const { pairingTarget } = await import('../../src/web/hosts.ts')
+  let current: PairedHost | undefined
+  browserGlobal(t, 'indexedDB', { open(dbName: string) {
+    assert.equal(dbName, 'clean-remote-v1 /remote/')
+    const request = { result: {
+      transaction(store: string, mode: string) {
+        assert.equal(mode, 'readonly')
+        assert.equal(store, 'hosts')
+        const tx = { objectStore: () => ({ get: (id: string) => ({ result: current?.hostId === id ? current : undefined }) }), oncomplete() {} }
+        queueMicrotask(() => tx.oncomplete())
+        return tx
+      }, close() {},
+    }, onsuccess() {} }
+    queueMicrotask(() => request.onsuccess())
+    return request
+  } })
+  const invite = { hostId, hostKey: Uint8Array.from(hostKey), invite: newInvite() }
+  assert.equal(await pairingTarget(invite), 'new')
+  current = host
+  assert.equal(await pairingTarget(invite), 'resume')
+  assert.equal(await pairingTarget({ hostId: 'B'.repeat(43), hostKey }), 'new')
+  // The Node fixture may be a Buffer: slice() would mutate the pinned bytes as well.
+  const wrong = Uint8Array.from(hostKey)
+  wrong[0] = wrong[0]! ^ 1
+  assert.notEqual(wrong[0], host.hostKey[0])
+  assert.equal(await pairingTarget({ hostId, hostKey: wrong }), 'conflict')
+  link.start()
+  const { channel, auth } = await accept()
+  assert.equal(auth.invite, undefined)
+  assert.equal(auth.name, undefined)
+  channel.send({ t: 'ready', host: 'Host' })
+  await turn()
+  assert.ok(link.tunnel)
+})
+
+test('a concurrent pairing in another tab does not queue a second use of an invite', async t => {
+  await fixture(t)
+  const { withPairingLock } = await import('../../src/web/hosts.ts')
+  let held = false, attempts = 0
+  const locks = { async request(name: string, options: { ifAvailable: boolean }, start: (lock: object | null) => Promise<boolean>) {
+    assert.ok(name.endsWith('/remote/:' + hostId))
+    assert.equal(options.ifAvailable, true)
+    if (held) return start(null)
+    held = true
+    try { return await start({}) } finally { held = false }
+  } }
+  const browser: { locks?: typeof locks } = { locks }
+  browserGlobal(t, 'navigator', browser)
+  const release = Promise.withResolvers<void>()
+  const start = async () => { attempts++; await release.promise }
+  const first = withPairingLock(hostId, start)
+  assert.equal(await withPairingLock(hostId, start), false)
+  assert.equal(attempts, 1)
+  release.resolve()
+  assert.equal(await first, true)
+  delete browser.locks
+  assert.equal(await withPairingLock(hostId, start), true)
+})
+
+test('late preference and revocation writes never replace or remove a newer pairing', async t => {
   const { host } = await fixture(t)
-  const { rememberTiming } = await import('../../src/web/hosts.ts')
+  const { forgetHost, rememberTiming } = await import('../../src/web/hosts.ts')
   let current: PairedHost | undefined = { ...host, name: 'Current' }
   const writes: PairedHost[] = []
   // Model a transaction that sees the record at cursor delivery, not the page's old snapshot.
@@ -324,7 +385,7 @@ test('a delayed timing write updates only the existing pairing, never a removed 
       assert.equal(store, 'hosts')
       assert.equal(mode, 'readwrite')
       const request = {
-        get result() { return current && { value: current, update: (value: PairedHost) => writes.push(value) } },
+        get result() { return current && { value: current, update: (value: PairedHost) => writes.push(value), delete: () => { current = undefined } } },
         onsuccess() {},
       }
       const tx = {
@@ -352,4 +413,12 @@ test('a delayed timing write updates only the existing pairing, never a removed 
   current = { ...host, pairedAt: 'new pairing' }
   await rememberTiming(host, timing)
   assert.equal(writes.length, 1)
+  await forgetHost(host)
+  assert.ok(current)
+  current = { ...host, hostKey: new Uint8Array(32).fill(9) }
+  await forgetHost(host)
+  assert.ok(current)
+  current = { ...host, hostKey: Uint8Array.from(host.hostKey) }
+  await forgetHost(host)
+  assert.equal(current, undefined)
 })

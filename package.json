@@ -1,6 +1,6 @@
 {
   "name": "@ff-workcli/clean-remote",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": "天下粮仓",
   "private": true,
   "description": "Use your own relay to reach DeepSeek Harness from a paired browser. No hosted fallback.",
@@ -79,6 +79,7 @@
     "@deepseek-ai/dsh-home-paths": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-typert-protocol": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-api-remotes": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-app-boot": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-client-ui-settings": "^0.3.0-rc.2",
@@ -98,6 +99,9 @@
       "optional": true
     },
     "@deepseek-ai/dsh-api-remotes": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-app-boot": {
       "optional": true
     },
     "@deepseek-ai/dsh-client-locale": {

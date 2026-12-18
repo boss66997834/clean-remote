@@ -8,7 +8,6 @@ export const styles = `
 .ff-selfhost h2 { display: flex; gap: 8px; align-items: center; font-size: 18px; line-height: 28px; font-weight: 500 }
 .ff-selfhost h3 { font-size: 13px; font-weight: 500; margin-bottom: 8px }
 .ff-selfhost p { font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary) }
-.ff-selfhost h2 + p { margin-top: 6px }
 .ff-selfhost .card {
   min-width: 0; padding: 0 16px; border-radius: 16px;
   background: var(--dsw-alias-settings-card-fill); border: .5px solid var(--dsw-alias-settings-card-stroke);
@@ -45,19 +44,19 @@ export const styles = `
 .ff-selfhost button[aria-checked=true] { background: var(--dsw-alias-brand-primary) }
 .ff-selfhost button[aria-checked=true]::before { transform: translateX(16px); background: var(--dsw-alias-label-primary-foreground) }
 .ff-selfhost :is(input, button):disabled { cursor: not-allowed; opacity: .5 }
-.ff-selfhost :is(input, button):focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px }
+.ff-selfhost :is(input, button, a, summary):focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px }
 .ff-selfhost .code { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: 3px; font-variant-numeric: tabular-nums }
 .ff-selfhost .notice { color: var(--dsw-alias-state-business-primary) }
 .ff-selfhost :is(.danger, [role=alert]), .ff-selfhost .field input[aria-invalid=true] + span { color: var(--dsw-alias-state-error-primary) }
 .ff-selfhost progress { width: 100%; height: 4px; accent-color: var(--dsw-alias-brand-primary) }
 .ff-selfhost svg { max-width: 100%; height: auto }
-.ff-selfhost .setup { padding-bottom: 12px; border-bottom: .5px solid var(--dsw-alias-border-l2) }
-.ff-selfhost .setup .actions span, .ff-selfhost .wait-input span { color: var(--dsw-alias-label-secondary); font-size: 13px }
+.ff-selfhost .relay-input { display: flex; flex-wrap: wrap; align-items: end; gap: 8px }
+.ff-selfhost .relay-input label { flex: 1 1 200px }
+.ff-selfhost .relay-input button { min-height: 32px; font-size: 13px }
+.ff-selfhost .wait-input span { color: var(--dsw-alias-label-secondary); font-size: 13px }
 .ff-selfhost summary { cursor: pointer; color: var(--dsw-alias-state-business-primary); font-size: 13px }
 .ff-selfhost details > * + * { margin-top: 8px }
-.ff-selfhost code { display: block; user-select: text; padding: 8px 10px; border-radius: 8px; font-size: 12px; background: var(--dsw-alias-bg-layer-1) }
-.ff-selfhost code.sample { white-space: pre-wrap; overflow-wrap: anywhere }
-.ff-selfhost a[download] { display: inline-block; color: var(--dsw-alias-state-business-primary); font-size: 13px; text-decoration: underline }
+.ff-selfhost a.release { display: inline-block; color: var(--dsw-alias-state-business-primary); font-size: 13px; text-decoration: underline }
 .ff-selfhost .wait-input { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums }
 .ff-selfhost .wait-input input { width: 78px; text-align: end }
 .ff-selfhost .waits button[aria-pressed=true] { color: var(--dsw-alias-state-business-primary); border-color: currentColor }

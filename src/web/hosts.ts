@@ -1,3 +1,5 @@
+import type { PairingLink } from '../protocol/auth.ts'
+import { equalBytes } from '../protocol/bytes.ts'
 import type { DeviceTiming } from '../protocol/timing.ts'
 
 /**
@@ -35,7 +37,7 @@ async function run<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStor
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction(STORE, mode)
       const request = operation(tx.objectStore(STORE))
-      // A successful put can still be rolled back before the transaction commits.
+      // A successful request can still be rolled back before the transaction commits.
       tx.oncomplete = () => resolve(request.result)
       tx.onabort = () => reject(tx.error)
     })
@@ -46,21 +48,46 @@ async function run<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStor
 
 export const pairedHosts = (): Promise<PairedHost[]> => run('readonly', store => store.getAll() as IDBRequest<PairedHost[]>)
 export const pairedHost = (hostId: string): Promise<PairedHost | undefined> => run('readonly', store => store.get(hostId) as IDBRequest<PairedHost | undefined>)
-export const rememberHost = async (host: PairedHost): Promise<void> => { await run('readwrite', store => store.put(host)) }
-export const forgetHost = async (hostId: string): Promise<void> => { await run('readwrite', store => store.delete(hostId)) }
+// A second tab finishing late must not overwrite another approved identity.
+export const rememberHost = async (host: PairedHost): Promise<void> => { await run('readwrite', store => store.add(host)) }
 
-/** Update in one transaction. A late ready must never recreate a forgotten key or replace a new pairing. */
-export async function rememberTiming(host: PairedHost, timing: DeviceTiming): Promise<void> {
+/** An invitation is only a shortcut when both identities match. The normal encrypted login still has to succeed. */
+export async function pairingTarget(link: Pick<PairingLink, 'hostId' | 'hostKey'>): Promise<'new' | 'resume' | 'conflict'> {
+  const saved = await pairedHost(link.hostId)
+  if (!saved) return 'new'
+  return saved.hostId === link.hostId && equalBytes(saved.hostKey, link.hostKey) ? 'resume' : 'conflict'
+}
+
+/** Do not enqueue a second request that could redeem an invite after the user leaves. */
+export async function withPairingLock(hostId: string, start: () => Promise<void>): Promise<boolean> {
+  if (!navigator.locks) { await start(); return true }
+  return navigator.locks.request(`${DATABASE}:${hostId}`, { ifAvailable: true }, async lock => {
+    if (!lock) return false
+    await start()
+    return true
+  })
+}
+
+/** A late ready or revocation from an old tab can only affect its own pairing. */
+async function changePairing(host: PairedHost, apply: (cursor: IDBCursorWithValue, current: PairedHost) => void): Promise<void> {
   await run('readwrite', store => {
     const request = store.openCursor(host.hostId)
     request.onsuccess = () => {
       const cursor = request.result
       if (!cursor) return
       const current: PairedHost = cursor.value
-      if (current.pairedAt !== host.pairedAt) return
-      if (current.timing?.authTimeoutSec === timing.authTimeoutSec && current.timing.retrySec === timing.retrySec) return
-      cursor.update({ ...current, timing })
+      if (current.pairedAt !== host.pairedAt || !equalBytes(current.hostKey, host.hostKey)) return
+      apply(cursor, current)
     }
     return request
+  })
+}
+
+export const forgetHost = (host: PairedHost) => changePairing(host, cursor => cursor.delete())
+
+export function rememberTiming(host: PairedHost, timing: DeviceTiming): Promise<void> {
+  return changePairing(host, (cursor, current) => {
+    if (current.timing?.authTimeoutSec === timing.authTimeoutSec && current.timing.retrySec === timing.retrySec) return
+    cursor.update({ ...current, timing })
   })
 }

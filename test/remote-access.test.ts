@@ -102,9 +102,16 @@ test('pair with an invite and the owner\'s approval, work, reconnect, and lose a
   assert.deepEqual(seen.api, ['/api/session/list', '/api/settings/mutate'])
   assert.deepEqual(JSON.parse(seen.bodies[1]!), acknowledge, 'the checked call reaches DSH unchanged')
 
-  const again = await connectDevice(relay, link, phone)
+  const fresh = parsePairingLink(new URL(access.createInvite()).hash)!
+  const again = await connectDevice(relay, fresh, phone)
   assert.deepEqual(again.reply, { t: 'ready', host: 'Lab PC' }, 'a paired device reconnects without an invite')
   await until(() => access.status().devices[0]?.connections === 2, 'both connections')
+  assert.equal(access.status().devices.length, 1)
+  assert.equal(access.status().pending.length, 0)
+  assert.ok(access.status().invite, 'reconnecting must not consume the new-device invitation')
+  const stranger = await connectDevice(relay, fresh, await generateDeviceKey())
+  assert.deepEqual(stranger.reply, { t: 'rejected', reason: 'unknown-device' })
+  access.cancelInvite()
 
   await access.revoke(request!.key)
   assert.deepEqual(await revoked.promise, { t: 'revoked' })
