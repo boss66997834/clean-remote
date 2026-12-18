@@ -1,6 +1,8 @@
 # 在自己的服务器部署中继
 
-适用版本：`0.1.0` 正式版，目标为 Windows DSH `0.3.0-rc.2`。真实手机跨网、安装与升级、混合版本仍需用户按照[演示清单](VERIFICATION.md)确认。建议插件、中继和网页使用同一版本。
+适用版本：`0.1.1`，面向 Windows DSH `0.3.x`（从 `0.3.0-rc.2` 起）。本次联验使用 `0.3.0-rc.3`。真实手机跨网、安装与升级、混合版本请按照[演示清单](VERIFICATION.md)确认。
+
+**从 0.1.0 升级**：只需更新电脑插件，保留原中继配置、网页和配对。DSH 的「刷新」不会为本地 `.tgz` 查询 GitHub Releases。下载新版，验签后在「插件 → 添加插件」指定新包的绝对路径，核对安装版本和启用状态。保留旧包；若提示同名包冲突，先停止核对，不要先卸载。旧包只支持 `0.3.0-rc.2`。
 
 从 rc.4 升级时，保留已有服务配置和设备授权，不必重跑初始化或重新配对。请在自己安排的维护窗口更新中继程序及其配套网页，再重新打开手机页面。仅更新电脑插件无法替换服务器上的网页。
 
@@ -13,9 +15,9 @@
 下载的发布包须先[核对项目签名](ARTIFACTS.md)。自行构建的包请参考[源码构建步骤](../CONTRIBUTING.md)，不要套用另一份归档的签名。在电脑上记录包的 SHA-256，再用 SFTP 上传。以下 Linux 命令由专用非管理员账户逐条执行，需要 Node.js ≥ 24.22.1 和 tar。先比对摘要，一致后再解压到新目录。
 
 ```sh
-sha256sum ff-workcli-clean-remote-0.1.0.tgz
-mkdir clean-remote-0.1.0 && tar -xzf ff-workcli-clean-remote-0.1.0.tgz -C clean-remote-0.1.0
-cd clean-remote-0.1.0
+sha256sum ff-workcli-clean-remote-0.1.1.tgz
+mkdir clean-remote-0.1.1 && tar -xzf ff-workcli-clean-remote-0.1.1.tgz -C clean-remote-0.1.1
+cd clean-remote-0.1.1
 node package/lib/relay.js --help
 ```
 
@@ -77,6 +79,15 @@ curl --fail --silent --show-error https://relay.example.org/remote/healthz
 返回 `ok` 只说明 HTTP 检测通过。还需在电脑上测试 WebSocket 登记。
 
 ## 4. 在电脑上接入并配对手机
+
+**已有中继但没有接入文件**：可手填，或把[电脑端样本](access.example.json)复制到私有目录，另存为 `clean-remote.access.json`。服务器手动部署可用[环境样本](../.env.example)，另存为 `relay.env`。首次运行 `init` 会自动生成两份文件，无需再改样本。
+
+| 电脑 JSON | 服务器配置 | 替换内容 |
+| --- | --- | --- |
+| `relay` | `RELAY_URL` | 用自己的完整 HTTPS 地址替换整个示例值，包含实际路径并以 `/` 结尾。 |
+| `accessKey` | `RELAY_ACCESS_KEYS` | 用服务器已生效的一把随机接入密钥替换整个占位值，至少 32 个可打印 ASCII 字符，不含空格或逗号。不要填模型 API Key 或服务器登录密码。 |
+
+保留 JSON 的 `format`、字段名和引号。请勿直接修改仓库或安装包中的样本。切换中继前请先看第 7 节；关闭远程访问后才可修改，地址变化需要重新输入对应密钥。
 
 1. 在独立演示环境核验 DSH 版本、已装插件和安装来源。用插件管理器指定本地 `.tgz` 的绝对路径。遇到版本不符、同名包已存在或需要重启时，先暂停核对，不做版本豁免，不先卸载在用插件。确认 `@ff-workcli/clean-remote` 已启用，`clean-remote` 条目已运行。
 2. 自行用 SFTP 将 `clean-remote.access.json` 下载到电脑的私有目录。进入 **设置 → clean-remote**，保持远程访问关闭，点「导入接入配置」并选择文件。核对 HTTPS 域名、端口和路径，按需填写电脑名称，点「确认地址并保存」。保存会替换原密钥。手动接入时填写中继地址和对应密钥，点「保存设置」。

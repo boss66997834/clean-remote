@@ -56,6 +56,8 @@ export const styles = `
 .ff-selfhost summary { cursor: pointer; color: var(--dsw-alias-state-business-primary); font-size: 13px }
 .ff-selfhost details > * + * { margin-top: 8px }
 .ff-selfhost code { display: block; user-select: text; padding: 8px 10px; border-radius: 8px; font-size: 12px; background: var(--dsw-alias-bg-layer-1) }
+.ff-selfhost code.sample { white-space: pre-wrap; overflow-wrap: anywhere }
+.ff-selfhost a[download] { display: inline-block; color: var(--dsw-alias-state-business-primary); font-size: 13px; text-decoration: underline }
 .ff-selfhost .wait-input { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums }
 .ff-selfhost .wait-input input { width: 78px; text-align: end }
 .ff-selfhost .waits button[aria-pressed=true] { color: var(--dsw-alias-state-business-primary); border-color: currentColor }

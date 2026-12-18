@@ -8,7 +8,7 @@ import { relayBase } from '../protocol/relay.ts'
 import { timing, type Timing } from '../protocol/timing.ts'
 import TYPERT, { ACCESS_KEY_REF } from '../typert.ts'
 import { Devices } from './devices.tsx'
-import { canStart, readAccessDraft, type Operation } from './drafts.ts'
+import { ACCESS_EXAMPLE, canSaveKey, canStart, readAccessDraft, type KeyDraft, type Operation } from './drafts.ts'
 import { dictionaries, NS, type Key } from './locale.ts'
 import { styles } from './styles.ts'
 import { Checks, Countdown, WaitSettings } from './waits.tsx'
@@ -121,7 +121,7 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
   const selectFile = useRef<HTMLInputElement>(null)
   const pending = useRef<AccessSettings | undefined>(undefined)
   const password = useRef<HTMLInputElement>(null)
-  const [keyDraft, setKeyDraft] = useState<'empty' | 'invalid' | 'valid' | 'imported' | 'generated'>('empty')
+  const [keyDraft, setKeyDraft] = useState<KeyDraft>('empty')
   const { enabled } = settings
   const savedRelay = relayBase(settings.relay)
   const paused = status?.state === 'paused'
@@ -136,8 +136,9 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
   const configured = !!savedRelay && key?.configured === true
   const locked = !!busy || !snapshot.writable || paused
   const requiresKey = changedRelay || !key?.configured
-  const canSave = !!relay && !!key && !locked && !conflict && dirty && keyDraft !== 'invalid' &&
-    (keyDraft === 'empty' ? !requiresKey : key.writable)
+  const canSave = !!relay && !!key && !locked && !conflict && dirty && canSaveKey(keyDraft, requiresKey, key.writable)
+  const canGenerate = !enabled && !locked && !!key?.writable && !!relay && !conflict && requiresKey &&
+    (keyDraft === 'empty' || keyDraft === 'reenter')
 
   useEffect(() => {
     let live = true
@@ -163,10 +164,10 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
     return () => { live = false; window.clearTimeout(timer) }
   }, [enabled, busy, service, savedRelay])
 
-  const clearPassword = () => {
+  const clearPassword = (reenter = false) => {
     pending.current = undefined
     if (password.current) password.current.value = ''
-    setKeyDraft('empty')
+    setKeyDraft(reenter ? 'reenter' : 'empty')
   }
   const reset = () => { clearPassword(); setDraft(undefined); setError(undefined); setNotice(undefined); setResult(undefined); setNext(undefined); setEnableReview(undefined) }
   const edit = (change: Partial<Draft>) => {
@@ -204,7 +205,7 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
     stage(access, 'imported')
   })
   const generate = () => run('import', 'copyKeyFailed', async () => {
-    if (enabled || !key?.writable || !relay || keyDraft !== 'empty') return
+    if (!canGenerate || !relay) return
     const accessKey = base64url(randomBytes(32))
     await navigator.clipboard.writeText(accessKey)
     stage({ relay, accessKey }, 'generated')
@@ -213,8 +214,8 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
     if (!canSave || !relay || enabled) return
     if (pending.current && pending.current.relay !== relay) return setError('keyChanged')
     const accessKey = pending.current?.accessKey ?? password.current?.value ?? ''
-    if ((accessKey || requiresKey) && (!key?.writable || !validAccessKey(accessKey))) return setError('keyHint')
-    clearPassword()
+    if ((accessKey || requiresKey || keyDraft !== 'empty') && (!key?.writable || !validAccessKey(accessKey))) return setError('keyHint')
+    clearPassword(!!accessKey)
     run('save', 'saveFailed', async () => {
       const hostName = fields.hostName.trim()
       if (form.getSnapshot().revision !== fields.revision) return setError('changed')
@@ -235,6 +236,7 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
           return setError('keyFailed')
         }
       }
+      setKeyDraft('empty')
       setDraft(undefined)
       if (changedRelay) setStatus(undefined)
       setNotice('saved')
@@ -302,6 +304,12 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
         </div>
         {confirmingEnable && <p role="alert">{t('reviewBeforeEnable')}</p>}
         <div className="stack">
+          <details><summary>{t('sample')}</summary>
+            <p>{t('sampleHint')}</p>
+            <code className="sample" dir="ltr">{ACCESS_EXAMPLE}</code>
+            <a download="access.example.json" href={'data:application/json;charset=utf-8,' + encodeURIComponent(ACCESS_EXAMPLE)}>{t('downloadSample')}</a>
+            <p>{t('sampleSave')}</p>
+          </details>
           {enabled || paused ? <div><bdi>{savedRelay}</bdi>{settings.hostName && <> · <bdi>{settings.hostName}</bdi></>}<p>{t(paused ? enabled ? 'turnOffFirst' : 'keepOff' : 'editHint')}</p></div>
             : <>
               <div className="stack setup">
@@ -320,14 +328,14 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
                   <code dir="ltr">node package/lib/relay.js init --url https://relay.example.org/remote/ --dir "$HOME/.clean-remote"</code>
                   <p>{t('howToTransfer')}</p>
                   <p>{t('advancedHint')}</p>
-                  <button type="button" disabled={locked || !key?.writable || !relay || conflict || keyDraft !== 'empty' || !requiresKey}
+                  <button type="button" disabled={!canGenerate}
                     onClick={generate}>{t('generate')}</button>
                 </details>
               </div>
               <label className="field">{t('relay')}
                 <input type="url" autoComplete="off" spellCheck={false} placeholder={t('relayExample')}
                   disabled={locked} value={fields.relay} aria-invalid={!!fields.relay && !relay}
-                  onChange={event => { clearPassword(); edit({ relay: event.currentTarget.value }) }} />
+                  onChange={event => { clearPassword(keyDraft !== 'empty'); edit({ relay: event.currentTarget.value }) }} />
                 <span>{t(fields.relay && !relay ? 'invalidRelay' : 'relayHint')}</span>
               </label>
               {keyDraft === 'imported' || keyDraft === 'generated' ? <div className="stack">
@@ -342,7 +350,7 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
                     setKeyDraft(!value ? 'empty' : validAccessKey(value) ? 'valid' : 'invalid')
                     edit({})
                   }} />
-                <span>{t(key && !key.writable ? 'keyReadOnly' : keyDraft !== 'empty' ? 'keyHint'
+                <span>{t(key && !key.writable ? 'keyReadOnly' : keyDraft === 'reenter' && !busy ? 'keyReenter' : keyDraft !== 'empty' ? 'keyHint'
                   : changedRelay && key?.configured ? 'keyChanged' : key?.configured ? 'keySet' : 'keyHint')}</span>
               </label>}
               <label className="field">{t('hostName')}

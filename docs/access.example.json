@@ -1,0 +1,5 @@
+{
+  "format": "clean-remote/v1",
+  "relay": "https://<your-domain>/remote/",
+  "accessKey": "<your-relay-key>"
+}

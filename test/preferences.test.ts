@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { canStart, invalidWait, readAccessDraft, waitFields } from '../src/client/drafts.ts'
+import { parseEnv } from 'node:util'
+import { ACCESS_EXAMPLE, canSaveKey, canStart, invalidWait, readAccessDraft, waitFields } from '../src/client/drafts.ts'
+import { ConfigurationError, relayConfig } from '../src/relay/config.ts'
 import { encodeAccessFile, MAX_ACCESS_BYTES, parseAccessFile, validAccessKey } from '../src/protocol/access.ts'
 import { formatPairingLink, newInvite, parsePairingLink } from '../src/protocol/auth.ts'
 import { base64url, randomBytes } from '../src/protocol/bytes.ts'
@@ -8,6 +11,34 @@ import { DEFAULT_TIMING, deviceTiming, timing } from '../src/protocol/timing.ts'
 
 const url = 'https://relay.example/remote/'
 const key = base64url(randomBytes(32))
+
+test('public templates require both replacements and map to the same relay and key', async () => {
+  const desktop = readFileSync(new URL('../docs/access.example.json', import.meta.url), 'utf8')
+  const server = readFileSync(new URL('../.env.example', import.meta.url), 'utf8')
+  assert.ok(desktop === ACCESS_EXAMPLE)
+  const fill = (text: string, address: string, secret: string) => text
+    .replace('https://<your-domain>/remote/', address).replace('<your-relay-key>', secret)
+  for (const [address, secret] of [['https://<your-domain>/remote/', '<your-relay-key>'],
+    [url, '<your-relay-key>'], ['https://<your-domain>/remote/', key]] as const) {
+    assert.ok(!parseAccessFile(fill(desktop, address, secret)))
+    assert.throws(() => relayConfig(parseEnv(fill(server, address, secret))), ConfigurationError)
+  }
+  const draft = await readAccessDraft(new Blob([fill(desktop, url, key)]), () => {})
+  const { relay } = relayConfig(parseEnv(fill(server, url, key)))
+  assert.ok(draft && draft.relay === url && draft.accessKey === key && relay.url === url && relay.accessKeys[0] === key)
+})
+
+test('a cleared replacement never falls back to the stored key, even at the same address', () => {
+  for (const requiresKey of [true, false]) {
+    assert.equal(canSaveKey('reenter', requiresKey, true), false)
+    assert.equal(canSaveKey('invalid', requiresKey, true), false)
+    assert.equal(canSaveKey('empty', requiresKey, false), !requiresKey)
+    for (const replacement of ['valid', 'generated', 'imported'] as const) {
+      assert.equal(canSaveKey(replacement, requiresKey, true), true)
+      assert.equal(canSaveKey(replacement, requiresKey, false), false)
+    }
+  }
+})
 
 test('the private transfer file can only propose a canonical relay and a single valid key', () => {
   const good = encodeAccessFile(url.slice(0, -1), key)

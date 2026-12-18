@@ -44,6 +44,10 @@ function checkRoot(pkg, lock) {
   assert(isMap(pkg.devDependencies) && pkg.devDependencies.esbuild && pkg.devDependencies.typescript, 'Missing build dependencies')
   assert(isMap(pkg.peerDependencies) && isDeepStrictEqual(pkg.peerDependenciesMeta,
     Object.fromEntries(Object.keys(pkg.peerDependencies).map(name => [name, { optional: true }]))), 'Expected optional peers only')
+  assert(pkg.engines?.dsh === '^0.3.0-rc.2', 'Review DSH compatibility before changing the supported series')
+  for (const [name, spec] of Object.entries(pkg.peerDependencies)) {
+    if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(spec, pkg.engines.dsh, 'DSH peer and engine versions differ')
+  }
   assert(lock.lockfileVersion === 3 && lock.requires === true && lock.name === pkg.name && lock.version === pkg.version
     && isMap(lock.packages) && Object.keys(lock).length === 5, 'Expected matching npm lockfile v3')
   const fields = ['name', 'version', 'license', 'bin', 'engines', 'devDependencies', 'peerDependencies', 'peerDependenciesMeta']

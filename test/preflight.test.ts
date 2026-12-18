@@ -34,7 +34,7 @@ test('preflight accepts the working tree and version-matched source snapshots', 
   assert.equal(current.status, 0, current.stderr)
   assert.match(current.stdout, /PASS preflight: \d+ locked packages/)
   const { dir, pkg, lock, save } = snapshot(t)
-  for (const version of ['0.1.0-rc.2', '0.1.0-rc.3', '0.1.0-rc.4', '0.1.0']) {
+  for (const version of ['0.1.0-rc.2', '0.1.0-rc.3', '0.1.0-rc.4', '0.1.0', '0.1.1']) {
     pkg.version = lock.version = lock.packages[''].version = version
     save()
     assert.equal(preflight(dir), Object.keys(lock.packages).length - 1)
@@ -43,6 +43,8 @@ test('preflight accepts the working tree and version-matched source snapshots', 
 
 const rejected: [string, RegExp, (input: ReturnType<typeof snapshot>) => void][] = [
   ['publication', /identity/, ({ pkg }) => { pkg.private = false }],
+  ['unreviewed host', /DSH compatibility/, ({ pkg }) => { pkg.engines.dsh = '*' }],
+  ['stale DSH peer', /DSH peer/, ({ pkg }) => { pkg.peerDependencies['@deepseek-ai/dsh-typert-protocol'] = '0.3.0-rc.2' }],
   ['runtime dependencies', /root field/, ({ pkg }) => { pkg.dependencies = { ws: '*' } }],
   ['workspace substitution', /root field/, ({ pkg }) => { pkg.workspaces = ['scripts'] }],
   ['root lifecycle hook', /root scripts/, ({ pkg }) => { pkg.scripts.prepare = 'echo unexpected' }],

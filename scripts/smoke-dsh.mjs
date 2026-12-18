@@ -27,8 +27,15 @@ assert.match(patch, /id: clean-remote\n/)
 assert.ok(patch.includes(`name: '${pkg.name}'`))
 assert.match(patch, /enabled: false\s*$/)
 assert.equal(runtime.name, '@deepseek-ai/dsh')
-assert.equal(runtime.version, pkg.engines.dsh)
-assert.equal(dsh('@deepseek-ai/dsh-app-boot').evaluatePluginCompatibility(pkg, {}, runtime.version), undefined)
+const { evaluatePluginCompatibility } = dsh('@deepseek-ai/dsh-app-boot')
+assert.equal(evaluatePluginCompatibility(pkg, {}, runtime.version), undefined)
+for (const version of ['0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0', '0.3.1-rc.1', '0.3.9']) {
+  assert.equal(evaluatePluginCompatibility(pkg, {}, version), undefined, version)
+}
+for (const version of ['0.2.9', '0.3.0-rc.1', '0.4.0-alpha.1', '0.4.0', '1.0.0']) {
+  assert.ok(evaluatePluginCompatibility(pkg, {}, version), version)
+}
+console.log(`PASS DSH ${runtime.version}: compatibility gate for ${pkg.engines.dsh}, including prerelease boundaries`)
 const home = await mkdtemp(join(tmpdir(), 'selfhost-smoke-'))
 process.env.DSH_HOME = home
 const timeLimit = setTimeout(() => { console.error('DSH smoke deadline'); process.exit(1) }, 30_000)

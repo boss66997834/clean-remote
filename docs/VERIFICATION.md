@@ -2,7 +2,7 @@
 
 ## 当前证据
 
-正式版 `0.1.0`，目标锁定 Windows DSH `0.3.0-rc.2`。构建使用 Node.js 24.22.1、npm 11.19.1；桌面隔离联验使用该版自带 Node.js 24.22.3。构建端的版本下限不代表可用同一版本启动其他 DSH 发行包。
+`0.1.1` 声明兼容从 `0.3.0-rc.2` 起的 Windows DSH `0.3.x`。构建使用 Node.js 24.22.1、npm 11.19.1；编译依赖保持在 rc.2 基线，桌面联验使用 `0.3.0-rc.3` 提供的运行时与模块。检查版本范围不能替代在指定宿主上实际运行。
 
 | 检查 | 可以证明 | 不能证明 |
 | --- | --- | --- |
@@ -18,6 +18,7 @@
 
 ## 0.3 接口适配
 
+- rc.2 到 rc.3 的迁移项涉及聊天预设、电脑操作技能与默认开关、原生构建清理。插件不修改这些设置，也不向配对端开放电脑操作接口。使用宿主版本检查器验证 `^0.3.0-rc.2` 的上下界，包含后续 `0.3.x`，拒绝更早版本及 `0.4` 的预发布版和正式版。
 - 依据 DSH 同版官方契约：`webServer.readResource(request, peer)` 读取静态页面和插件资源，由官方回退资源执行 `renderIndex(html, peer)`。每条设备连接有自己的 Peer，结束时关闭。`connection.createSharedFetchHandler('/api')` 检查路径与 RPC 方法一致，`typertGateway.wireStream.open` 接收同一 Peer。
 - 对照连接页 Peer、客户端插件事件流、React 19 和模型目录迁移指引，使用 `remoteAccess/follow`、`pluginEvents/follow`、`models/catalog`；保留 `session/selectModel`，禁止初始化全局默认模型。设置用 `settings.section` 与 `configForms`，不用旧列表项外壳。Office 文件接口只保留已审查的只读查看和渲染入口。
 - 桌面文件启动、账户登录、终端、计划任务、通用指令、权限预设写入、动态脚本和电脑控制不属于本版范围；不引入这些迁移的操作入口。原生 UI 可能显示被拒绝的功能。升级必须重新核对接口和包版本，不做无条件版本放行。

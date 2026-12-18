@@ -20,7 +20,7 @@ const expected = [
   'package.json', 'cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'LICENSE', 'README.md', 'UPSTREAM.md',
   'SECURITY.md', 'CONTRIBUTING.md', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md',
   'docs/SELF-HOST.md', 'docs/EN.md', 'docs/TECHNICAL-HISTORY.md', 'docs/VERIFICATION.md',
-  'docs/ARTIFACTS.md', 'lib/THIRD_PARTY_LICENSES.txt',
+  'docs/ARTIFACTS.md', 'docs/access.example.json', '.env.example', 'lib/THIRD_PARTY_LICENSES.txt',
   ...['index', 'typert', 'client', 'relay'].map(name => `lib/${name}.js`),
   ...['index.html', 'loader.js', 'loader.css', 'sw.js', 'preamble.js', 'manifest.webmanifest', 'icon.svg', 'licenses.txt'].map(name => `lib/web/${name}`),
 ].sort()
@@ -96,7 +96,11 @@ function checkHistory() {
 assert.equal(pkg.name, '@ff-workcli/clean-remote')
 assert.equal(pkg.private, true, 'No registry publishing in the demo')
 assert.equal(pkg.license, 'MIT')
-assert.equal(pkg.engines.dsh, '0.3.0-rc.2')
+assert.equal(pkg.engines.dsh, '^0.3.0-rc.2')
+// Examples are public, immutable placeholders. Never ship an operator's edited copy.
+const sample = { format: 'clean-remote/v1', relay: 'https://<your-domain>/remote/', accessKey: '<your-relay-key>' }
+assert.ok(read('docs/access.example.json') === JSON.stringify(sample, null, 2) + '\n', 'Restore the desktop example')
+assert.ok(read('.env.example') === `RELAY_URL=${sample.relay}\nRELAY_ACCESS_KEYS=${sample.accessKey}\n`, 'Restore the server example')
 assert.equal(lock.packages[''].name, pkg.name)
 assert.equal(lock.packages[''].version, pkg.version)
 assert.equal(lock.version, pkg.version)

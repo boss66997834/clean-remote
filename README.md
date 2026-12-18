@@ -5,18 +5,18 @@
 用手机浏览器继续电脑上的 DeepSeek Harness（DSH）会话，查看进度、发送任务、处理审批。电脑主动连接你自建的中继，无需把 DSH 端口暴露到公网，也不用在手机上安装应用。
 
 <!-- download:start -->
-**[下载 v0.1.0](../../releases/tag/v0.1.0)** · 适用于 Windows DSH `0.3.0-rc.2` · [English](docs/EN.md)
+**[下载 v0.1.1](../../releases/tag/v0.1.1)** · Windows DSH 0.3.x（从 `0.3.0-rc.2` 起） · [English](docs/EN.md)
 
-选择 `ff-workcli-clean-remote-0.1.0.tgz`，按[验签说明](docs/ARTIFACTS.md)核对后安装。包内含电脑插件、中继和手机网页。
+选择 `ff-workcli-clean-remote-0.1.1.tgz`，按[验签说明](docs/ARTIFACTS.md)核对后安装。包内含电脑插件、中继和手机网页。
 <!-- download:end -->
 
 ## 首次连接
 
 1. **服务器**：按[自建指南](docs/SELF-HOST.md)部署 HTTPS 中继。已有中继可跳过这一步。
-2. **电脑**：用 DSH 插件管理器安装 `.tgz`。打开 **设置 → clean-remote**，导入 `clean-remote.access.json` 或手填地址和密钥。保存后点「测试连接」，两项都通过再开启「允许远程访问」。
+2. **电脑**：用 DSH 插件管理器安装 `.tgz`。打开 **设置 → clean-remote**，导入服务器生成的接入文件，或按[样本](docs/access.example.json)填写自己的中继地址和接入密钥。保存后点「测试连接」，两项都通过再开启「允许远程访问」。
 3. **手机**：在电脑点「添加设备」，用手机浏览器扫码，点「开始配对」。确认两端六位码完全一致，再在电脑点「允许」。下次用同一浏览器打开中继地址即可。
 
-从 rc.4 升级无需重新配对。手机网页由中继提供，需在服务器上单独更新。
+**从 0.1.0 升级**：本地压缩包不会自动查新或更新。请在 GitHub Releases 手动下载、验签并安装新版。沿用原中继和配对，无需重新初始化。
 
 ## 安全提醒
 

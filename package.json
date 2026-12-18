@@ -1,6 +1,6 @@
 {
   "name": "@ff-workcli/clean-remote",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "天下粮仓",
   "private": true,
   "description": "Use your own relay to reach DeepSeek Harness from a paired browser. No hosted fallback.",
@@ -32,6 +32,8 @@
     "lib/web/manifest.webmanifest",
     "locale/zh.json",
     "locale/en.json",
+    ".env.example",
+    "docs/access.example.json",
     "docs/ARTIFACTS.md",
     "docs/EN.md",
     "docs/SELF-HOST.md",
@@ -74,12 +76,12 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.0",
     "@deepseek-ai/schemastery": "3.20.0",
-    "@deepseek-ai/dsh-home-paths": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-api-remotes": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-client-ui-settings": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-home-paths": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-typert-protocol": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-api-remotes": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-settings": "^0.3.0-rc.2",
     "react": "^19.3.1"
   },
   "peerDependenciesMeta": {
@@ -130,7 +132,7 @@
   },
   "engines": {
     "node": ">=24.22.1",
-    "dsh": "0.3.0-rc.2"
+    "dsh": "^0.3.0-rc.2"
   },
   "keywords": [
     "dsh",

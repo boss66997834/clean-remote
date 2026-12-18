@@ -4,12 +4,12 @@
 
 ## 下载哪些文件
 
-以 `0.1.0` 为例，在同一版本的 **Assets** 中下载以下七个文件，放到同一个空目录。
+在 GitHub Releases → `v0.1.1` → **Assets** 中下载以下七个文件，放到同一个空目录。
 
 | 用途 | 原件 | 对应签名 |
 | --- | --- | --- |
-| 安装插件、部署中继 | `ff-workcli-clean-remote-0.1.0.tgz` | `ff-workcli-clean-remote-0.1.0.tgz.sig` |
-| 查看源码 | `clean-remote-0.1.0-source.zip` | `clean-remote-0.1.0-source.zip.sig` |
+| 安装插件、部署中继 | `ff-workcli-clean-remote-0.1.1.tgz` | `ff-workcli-clean-remote-0.1.1.tgz.sig` |
+| 查看源码 | `clean-remote-0.1.1-source.zip` | `clean-remote-0.1.1-source.zip.sig` |
 | 校对两个归档的摘要 | `SHA256SUMS.txt` | `SHA256SUMS.txt.sig` |
 
 第七个文件是公钥 `clean-remote-signing-key-v1.pem`。GitHub 自动生成的 **Source code** 不在这组签名范围内，不能替代上表中的源码 ZIP。
@@ -27,7 +27,7 @@ fa52e8d7dd1c98bfdbd8fe265b3064d3b888371f6a6039f95255f8efaa1ca319
 如果已有可信的源码副本，在它的根目录执行下列命令。把 `downloads` 换成存放七份文件的目录。版本号不带 `v`，无需安装依赖。没有可信源码时用方法二。
 
 ```sh
-node scripts/verify-signatures.mjs 0.1.0 downloads
+node scripts/verify-signatures.mjs 0.1.1 downloads
 ```
 
 显示 `PASS` 且退出码为零，表示公钥、三份签名、文件名和两个摘要均匹配。
@@ -39,7 +39,7 @@ node scripts/verify-signatures.mjs 0.1.0 downloads
 ```bash
 set -euo pipefail
 key=clean-remote-signing-key-v1.pem
-version=0.1.0
+version=0.1.1
 expected=fa52e8d7dd1c98bfdbd8fe265b3064d3b888371f6a6039f95255f8efaa1ca319
 actual=$(openssl pkey -pubin -in "$key" -outform DER | sha256sum | cut -d ' ' -f1)
 [[ "$actual" == "$expected" ]] || exit 1
