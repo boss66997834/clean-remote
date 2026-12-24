@@ -23,12 +23,17 @@ test('built settings module loads once, disposes old registrations, and stays ab
   })
   await import(new URL('../lib/client.js', import.meta.url).href)
   assert.ok(plugin)
-  let mounts = 0, locales = 0
+  let mounts = 0, locales = 0, prefix = 'remote.'
+  assert.deepEqual(plugin.inject, ['slots', 'locale', 'remote', 'configForms'])
   type IconElement = { type: string; props: Record<string, unknown> }
   type Icon = (props: { size: number; active: boolean }) => IconElement
   let icon: Icon | undefined
   const entries = new Set<string>()
   const context = {
+    get(name: string) {
+      assert.equal(mounts, 1)
+      return name === prefix + 'cleanRemoteDevices' ? {} : undefined
+    },
     locale: { register: () => { locales++; return () => { locales-- } }, bind: () => () => 'title' },
     effect: (execute: () => () => void) => execute(),
     remote: {
@@ -49,7 +54,8 @@ test('built settings module loads once, disposes old registrations, and stays ab
         entries.add(e.name)
       },
     },
-    inject(_: string[], register: (c: unknown) => void) {
+    inject(deps: string[], register: (c: unknown) => void) {
+      assert.deepEqual(deps, [prefix + 'cleanRemoteDevices', prefix + 'credentials'])
       register(context)
       return { dispose: async () => { entries.clear() } }
     },
@@ -60,12 +66,13 @@ test('built settings module loads once, disposes old registrations, and stays ab
   assert.equal(await plugin.apply(context), undefined)
   local = true
   const first = await plugin.apply(context)
+  prefix = 'remote:'
   const second = await plugin.apply(context)
   await first!()
   assert.equal(locales, 1)
   assert.equal(mounts, 1)
   assert.deepEqual([...entries], ['plugins.bundle.config', 'settings.section', 'settings.section.icon'])
-  // DSH 0.3 spreads owner props on the component. An exception here causes
+  // DSH spreads owner props on the component. An exception here causes
   // the renderer to retire this icon while leaving the settings page active.
   assert.ok(icon)
   for (const size of [16, 20]) {

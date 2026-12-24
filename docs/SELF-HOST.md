@@ -1,8 +1,10 @@
 # 在自己的服务器部署中继
 
-适用版本：`0.1.2`，面向 Windows DSH `0.3.x`（从 `0.3.0-rc.2` 起）。本次联验使用 `0.3.0-rc.3`。真实手机跨网、安装与升级、混合版本请按照[演示清单](VERIFICATION.md)确认。
+适用版本：`0.1.3`，要求 Windows DSH `>=0.3.0-rc.2`。本次联验使用 `0.4.0-alpha.1`。真实手机跨网、安装与升级、混合版本请按照[演示清单](VERIFICATION.md)确认。
 
-**从 0.1.0 或 0.1.1 升级**：旧版没有查新按钮。先在 GitHub Releases 确认正式版和[签名](ARTIFACTS.md)，在 DSH「插件 → 添加插件」使用对应版本的 `.tgz` 下载链接，不要填源码仓库或 ZIP。网络不可用时可选已验签的同版本本地包。核对启用状态，遇到同名包冲突请停止核对，不要先卸载。
+**从 0.1.2 升级**：只更新电脑插件即可，中继和手机网页无需重新部署。检查更新返回的带前缀文件与短名安装包内容完全相同，只安装一个。若 DSH 因版本不兼容跳过旧插件，查新入口不可用，请按下段手动升级。
+
+**手动升级（含 0.1.0 和 0.1.1）**：先在 GitHub Releases 确认正式版和[签名](ARTIFACTS.md)，在 DSH「插件 → 添加插件」使用对应版本的 `.tgz` 下载链接，不要填源码仓库或 ZIP。网络不可用时可选已验签的同版本本地包。核对启用状态，遇到同名包冲突请停止核对，不要先卸载。
 
 保留原地址、密钥和配对，不必重跑 `init`。只升级电脑插件即可使用「扫码重连」。要让手机在误扫「添加新设备」的邀请时也能认出原配对，请在维护窗口更新服务器的中继及随包网页，沿用原服务参数，再重新打开手机页面。升级电脑插件不会改动服务器。
 
@@ -19,9 +21,9 @@
 下载的发布包须先[核对项目签名](ARTIFACTS.md)。自行构建的包请参考[源码构建步骤](../CONTRIBUTING.md)，不要套用另一份归档的签名。在电脑上记录包的 SHA-256，再用 SFTP 上传。以下 Linux 命令由专用非管理员账户逐条执行，需要 Node.js ≥ 24.22.1 和 tar。先比对摘要，一致后再解压到新目录。
 
 ```sh
-sha256sum ff-workcli-clean-remote-0.1.2.tgz
-mkdir clean-remote-0.1.2 && tar -xzf ff-workcli-clean-remote-0.1.2.tgz -C clean-remote-0.1.2
-cd clean-remote-0.1.2
+sha256sum clean-remote-0.1.3.tgz
+mkdir clean-remote-0.1.3 && tar -xzf clean-remote-0.1.3.tgz -C clean-remote-0.1.3
+cd clean-remote-0.1.3
 node package/lib/relay.js --help
 ```
 

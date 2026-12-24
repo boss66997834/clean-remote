@@ -6,7 +6,7 @@
 const ENDPOINTS = new Set([
   '$events', '$events/result', 'remoteAccess/follow',
   'workspace/follow',
-  'session/list', 'session/page', 'session/control', 'session/follow', 'session/projections',
+  'session/list', 'session/control', 'session/follow', 'session/projections',
   'session/events', 'session/observeEvent', 'session/observeProjections', 'session/observeState', 'session/state',
   'session/search', 'session/wait', 'session/attachment', 'session/prompt', 'session/cancel',
   'session/rename', 'session/updateQueue', 'sessionReferenceResolver/candidates',

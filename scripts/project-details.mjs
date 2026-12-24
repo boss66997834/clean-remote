@@ -5,22 +5,21 @@ import { fileURLToPath } from 'node:url'
 
 const root = new URL('../', import.meta.url)
 const { name, version, engines } = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'))
-const archive = `${name.slice(1).replace('/', '-')}-${version}.tgz`
-const minimum = engines.dsh.replace(/^\^/, '')
-const series = minimum.split('.').slice(0, 2).join('.') + '.x'
+export const archive = `${name.split('/').at(-1)}-${version}.tgz`
+const minimum = engines.dsh.replace(/^>=/, '')
 export const releasePath = `../../releases/tag/v${version}`
 export const guides = [
   {
     file: 'README.md', language: 'zh', prefix: '',
     download: [
-      `**[下载 v${version}](${releasePath})** · Windows DSH ${series}（从 \`${minimum}\` 起） · [English](docs/EN.md)`,
+      `**[下载 v${version}](${releasePath})** · Windows DSH ≥ \`${minimum}\` · [English](docs/EN.md)`,
       `选择 \`${archive}\`，按[验签说明](docs/ARTIFACTS.md)核对后安装。包内含电脑插件、中继和手机网页。`,
     ].join('\n\n'),
   },
   {
     file: 'docs/EN.md', language: 'en', prefix: '../',
     download: [
-      `**[Download v${version}](../${releasePath})** · Windows DSH ${series} (from \`${minimum}\`) · [中文](../README.md)`,
+      `**[Download v${version}](../${releasePath})** · Windows DSH ≥ \`${minimum}\` · [中文](../README.md)`,
       `Choose \`${archive}\` and [verify the signatures](ARTIFACTS.md) before installing. The package includes the desktop plugin, relay and mobile web client.`,
     ].join('\n\n'),
   },

@@ -32,8 +32,9 @@ async function setup(t: TestContext) {
   const transaction = new AsyncLocalStorage<boolean>()
   const services = {
     webServer: { readResource: () => assert.fail('No request expected') },
-    connection: { createPeer: () => assert.fail('No devices'), createSharedFetchHandler: () => ({}) },
-    typertGateway: { wireStream: {} }, hmr: { executing: transaction },
+    connection: { createPeer: () => assert.fail('No devices'), createSharedFetchHandler: () => ({ fetch: () => assert.fail('No RPC') }) },
+    typertGateway: { wireStream: { open: () => assert.fail('No stream'), failure: () => assert.fail('No stream failure') } },
+    hmr: { executing: transaction },
     credentials: { async resolve(ref: string) {
       reads++
       assert.equal(ref, ACCESS_KEY_REF)

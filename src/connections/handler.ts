@@ -28,6 +28,15 @@ export function remoteHandler(adapter: HostAdapter, peer: Peer, onRefused: (name
       if (allowsApiRequest(request.method, pathname)) return adapter.api(request, peer)
       const body = request.method === 'POST' ? await boundedBody(request) : ''
       const call = rpcCall(body)
+      // The rc.2 client still requests page. Both Hosts expose events with the
+      // same arguments. Rewrite only that exact RPC, never a stream or a mismatched method.
+      if (pathname === '/api/session/page' && call?.method === 'session/page' && call.type === 'client-request'
+        && typeof call.rpcId === 'string' && allowsApiRequest(request.method, '/api/session/events')) {
+        return adapter.api(new Request(new URL('/api/session/events', request.url), {
+          method: 'POST', signal: request.signal, headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...call, method: 'session/events' }),
+        }), peer)
+      }
       if (call && call.method === pathname.slice(5) && allowsApiCall(request.method, pathname, call.payload?.args)) {
         return adapter.api(new Request(request.url, { method: 'POST', body, signal: request.signal, headers: { 'content-type': 'application/json' } }), peer)
       }
@@ -46,7 +55,7 @@ export function remoteHandler(adapter: HostAdapter, peer: Peer, onRefused: (name
 const failureOf = (error: Refused): StreamFailure => ({ code: FORBIDDEN, message: error.message, details: { endpoint: error.endpoint } })
 
 /** The fields of a DSH RPC request body the gate reads, when the body is one. */
-function rpcCall(body: string): { rpcId?: unknown; method?: string; payload?: { args?: unknown } } | undefined {
+function rpcCall(body: string): { type?: string; rpcId?: unknown; method?: string; payload?: { args?: unknown } } | undefined {
   try {
     return Object(JSON.parse(body))
   } catch {

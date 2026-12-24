@@ -8,7 +8,7 @@ import { dirname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
 import { parseAccessFile } from '../src/protocol/access.ts'
-import { guides, releasePath, syncDownload } from './project-details.mjs'
+import { archive as downloadName, guides, releasePath, syncDownload } from './project-details.mjs'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const read = path => readFileSync(join(root, path), 'utf8')
@@ -96,7 +96,8 @@ function checkHistory() {
 assert.equal(pkg.name, '@ff-workcli/clean-remote')
 assert.equal(pkg.private, true, 'No registry publishing in the demo')
 assert.equal(pkg.license, 'MIT')
-assert.equal(pkg.engines.dsh, '^0.3.0-rc.2')
+assert.equal(pkg.engines.dsh, '>=0.3.0-rc.2')
+assert.equal(downloadName, `clean-remote-${pkg.version}.tgz`)
 // Examples are public, immutable placeholders. Never ship an operator's edited copy.
 const sample = { format: 'clean-remote/v1', relay: 'https://<your-domain>/remote/', accessKey: '<your-relay-key>' }
 assert.ok(read('docs/access.example.json') === JSON.stringify(sample, null, 2) + '\n', 'Restore the desktop example')
@@ -156,7 +157,8 @@ try {
   assert.ok(npm, 'Invoke with npm run verify:release')
   const args = [npm, 'pack', '--ignore-scripts', '--json', '--pack-destination', directory]
   const [report] = JSON.parse(run(process.execPath, args).toString('utf8'))
-  assert.equal(report.filename, `ff-workcli-clean-remote-${pkg.version}.tgz`)
+  // npm pack keeps the package scope. The release also offers these bytes under downloadName.
+  assert.equal(report.filename, `ff-workcli-${downloadName}`)
   const archive = join(directory, report.filename)
   assert.deepEqual(report.files.map(file => file.path).sort(), expected)
   assert.deepEqual(run(tar, ['-tzf', archive]).toString().trim().split(/\r?\n/).sort(), expected.map(p => 'package/' + p))

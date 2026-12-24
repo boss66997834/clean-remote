@@ -6,7 +6,10 @@ const NAME = '@ff-workcli/clean-remote'
 const stable = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/
 const metadata = z.object({
   tag_name: z.string(), draft: z.literal(false), prerelease: z.literal(false), html_url: z.string(),
-  assets: z.array(z.object({ name: z.string(), state: z.string(), browser_download_url: z.string() })),
+  assets: z.array(z.object({
+    name: z.string(), state: z.string(), browser_download_url: z.string(),
+    digest: z.string().regex(/^sha256:[a-f0-9]{64}$/).nullish(),
+  })),
 })
 const manifest = z.object({
   name: z.literal(NAME), version: z.string(), engines: z.object({ dsh: z.string().min(1).max(128).regex(/^[0-9A-Za-z.*|~^<>= -]+$/) }),
@@ -24,6 +27,29 @@ function compare(current: string, latest: string) {
   const a = local!.split('.').map(Number), b = latest.split('.').map(Number)
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i]! < b[i]! ? 'available' : 'ahead'
   return preview ? 'available' : 'current'
+}
+
+function downloadUrl(release: z.infer<typeof metadata>, repo: string, latest: string) {
+  const base = `${repo}/releases/download/${release.tag_name}/`
+  const assets = new Map(release.assets.map(asset => [asset.name, asset]))
+  const short = `clean-remote-${latest}.tgz`
+  const legacy = `ff-workcli-${short}`
+  const archives = [short, legacy].filter(name => assets.has(name) || assets.has(name + '.sig'))
+  if (!archives.length || assets.size !== release.assets.length) throw new Error('Missing or duplicate release assets')
+  const signed = [...archives, `clean-remote-${latest}-source.zip`, 'SHA256SUMS.txt']
+  const required = [...signed.flatMap(name => [name, name + '.sig']), 'clean-remote-signing-key-v1.pem']
+  for (const name of required) {
+    const asset = assets.get(name)
+    if (asset?.state !== 'uploaded' || asset.browser_download_url !== base + name) throw new Error('Incomplete release')
+  }
+
+  // Older releases may lack digests. Compare both the archive and its detached signature when available.
+  for (const suffix of ['', '.sig']) {
+    const primary = assets.get(short + suffix)?.digest
+    const alias = assets.get(legacy + suffix)?.digest
+    if (primary && alias && primary !== alias) throw new Error('Mismatched release aliases')
+  }
+  return base + archives[0]
 }
 
 class RateLimit extends Error {}
@@ -68,14 +94,7 @@ export async function checkRelease(current: string, lifetime: AbortSignal): Prom
     const repo = `https://github.com/${owner}/clean-remote`
     const page = `${repo}/releases/tag/${tag}`
     if (!owner || release.html_url !== page) throw new Error('Unexpected repository')
-    const file = `ff-workcli-clean-remote-${latest}.tgz`
-    const download = `${repo}/releases/download/${tag}/${file}`
-    const source = `clean-remote-${latest}-source.zip`
-    for (const name of [file, file + '.sig', source, source + '.sig', 'SHA256SUMS.txt', 'SHA256SUMS.txt.sig', 'clean-remote-signing-key-v1.pem']) {
-      const matches = release.assets.filter(a => a.name === name)
-      if (matches.length !== 1 || matches[0]!.state !== 'uploaded' ||
-        matches[0]!.browser_download_url !== `${repo}/releases/download/${tag}/${name}`) throw new Error('Incomplete release')
-    }
+    const download = downloadUrl(release, repo, latest)
     const pkg = manifest.parse(await readPublic('/contents/package.json?ref=' + tag, signal, true))
     if (pkg.version !== latest) throw new Error('Mismatched manifest')
     return { state, latest, page, download, requirement: pkg.engines.dsh, compatible: await hostAccepts(pkg) }

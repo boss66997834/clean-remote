@@ -14,7 +14,7 @@ import { styles } from './styles.ts'
 import { UpdateCard } from './updates.tsx'
 import { Checks, Countdown, WaitSettings } from './waits.tsx'
 
-export const inject = ['slots', 'locale', 'remote', 'remote.credentials', 'configForms']
+export const inject = ['slots', 'locale', 'remote', 'configForms']
 const ENTRY = 'clean-remote'
 
 interface Settings extends Partial<Timing> { enabled: boolean; relay: string; hostName: string }
@@ -50,6 +50,7 @@ interface Credentials {
 export type Translate = (key: Key, values?: Record<string, string>) => string
 interface Props { form: ConfigForm; service: Service; credentials: Credentials; t: Translate }
 interface Surface {
+  get(name: string): unknown
   locale: { register(ns: string, dictionary: object): () => void; bind(ns: string): Translate }
   remote: {
     $host: { isLoopback: boolean }
@@ -402,7 +403,10 @@ export async function apply(ctx: Surface): Promise<(() => Promise<void>) | undef
     await unloadLocale()
     throw error
   })
-  const section = ctx.inject(['remote.cleanRemoteDevices'], surface => {
+  // $mount has registered our namespace. Check its key instead of relying on
+  // the temporary dot alias in newer Cordis or guessing from the DSH version.
+  const prefix = ctx.get('remote:cleanRemoteDevices') === undefined ? 'remote.' : 'remote:'
+  const section = ctx.inject([prefix + 'cleanRemoteDevices', prefix + 'credentials'], surface => {
     const form = surface.configForms.get(ENTRY)
     const { cleanRemoteDevices: service, credentials } = surface.remote
     surface.slots.inject('plugins.bundle.config', () => surface.slots.register({

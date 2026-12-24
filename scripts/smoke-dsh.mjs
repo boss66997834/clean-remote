@@ -28,12 +28,16 @@ assert.ok(patch.includes(`name: '${pkg.name}'`))
 assert.match(patch, /enabled: false\s*$/)
 assert.equal(runtime.name, '@deepseek-ai/dsh')
 const { evaluatePluginCompatibility } = dsh('@deepseek-ai/dsh-app-boot')
-assert.equal(evaluatePluginCompatibility(pkg, {}, runtime.version), undefined)
-for (const version of ['0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0', '0.3.1-rc.1', '0.3.9']) {
-  assert.equal(evaluatePluginCompatibility(pkg, {}, version), undefined, version)
-}
-for (const version of ['0.2.9', '0.3.0-rc.1', '0.4.0-alpha.1', '0.4.0', '1.0.0']) {
-  assert.ok(evaluatePluginCompatibility(pkg, {}, version), version)
+// Exercise both DSH admission paths, without a profile or exemptions.
+const { engines, ...peersOnly } = pkg
+assert.equal(engines.dsh, '>=0.3.0-rc.2')
+for (const manifest of [pkg, peersOnly]) {
+  for (const version of [runtime.version, '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0', '0.3.1-rc.1', '0.4.0-alpha.1', '0.4.0', '1.0.0']) {
+    assert.equal(evaluatePluginCompatibility(manifest, {}, version), undefined, version)
+  }
+  for (const version of ['0.2.9', '0.3.0-alpha.1', '0.3.0-rc.1']) {
+    assert.equal(evaluatePluginCompatibility(manifest, {}, version)?.exempted, false, version)
+  }
 }
 console.log(`PASS DSH ${runtime.version}: compatibility gate for ${pkg.engines.dsh}, including prerelease boundaries`)
 const home = await mkdtemp(join(tmpdir(), 'selfhost-smoke-'))
@@ -117,9 +121,16 @@ try {
   await ctx.plugin(dsh('@deepseek-ai/dsh-api-settings-controller').ModelController)
   ctx.typert.register(dsh('@deepseek-ai/dsh-api-remote-access/typert').TYPERT)
   const sampleId = 'synthetic-session'
+  const header = { id: sampleId, createdAt: 1, cwd: home }
   ctx.provide('sessions', { get: () => undefined })
   ctx.provide('agents', { get: () => undefined })
-  ctx.provide('sessionQuery', { listSessions: async () => [{ header: { id: sampleId, createdAt: 1, cwd: home } }] })
+  ctx.provide('sessionQuery', {
+    listSessions: async () => [{ header }],
+    observeSession: async id => {
+      assert.equal(id, sampleId)
+      return { header, cursor: 0, inheritedEventCount: 0, events: [{ type: 'turn/start', seq: 0 }], [Symbol.dispose]() {} }
+    },
+  })
   ctx.provide('sessionProjections', {
     onEventChanged: () => () => {}, summaryKeys: () => [], getProjectionsFromCache: () => undefined, register: async () => ({}),
   })
@@ -223,7 +234,7 @@ try {
   assert.equal(catalog.value.groups[0].models[0].id, 'demo')
   const wrongMethod = { ...request('credentials/set'), url: '/api/models/catalog' }
   assert.equal((await (await client.fetch(wrongMethod)).json()).result.error.code, 'gateway/bad-request')
-  for (const denied of ['models/initializeDefaultModel', 'credentials/describe', 'terminal/create', 'cleanRemoteDevices/status',
+  for (const denied of ['workspace/updateEnvironment', 'models/initializeDefaultModel', 'credentials/describe', 'terminal/create', 'cleanRemoteDevices/status',
     'cleanRemoteDevices/revoke', 'cleanRemoteDevices/recover', 'cleanRemoteDevices/checkUpdate', 'pluginManager/installBundle', 'permissionPresets/set']) {
     assert.equal((await invoke(denied)).error.code, 'remote-access/forbidden')
   }
@@ -231,6 +242,14 @@ try {
   const sessions = await invoke('session/list', { _request: {} })
   assert.equal(sessions.ok, true, sessions.error?.code)
   assert.deepEqual(sessions.value.items.map(row => row.sessionId), [sampleId])
+  const historyArgs = { request: { address: { kind: 'session', sessionId: sampleId } } }
+  const history = await invoke('session/events', historyArgs)
+  assert.equal(history.ok, true, history.error?.code)
+  assert.equal(history.value.cursor, 0)
+  assert.equal(history.value.hasMore, false)
+  assert.deepEqual(history.value.records.map(record => record.event.seq), [0])
+  assert.deepEqual(await invoke('session/page', historyArgs), history)
+  console.log('PASS session/events: encrypted history read with cursor; legacy client obtains the same page')
   const events = new AbortController()
   const snapshot = client.openStream('remoteAccess/follow', { args: {} }, events.signal)
   assert.equal((await snapshot.next()).value.type, 'baseline')

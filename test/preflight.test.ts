@@ -44,6 +44,8 @@ test('preflight accepts the working tree and version-matched source snapshots', 
 const rejected: [string, RegExp, (input: ReturnType<typeof snapshot>) => void][] = [
   ['publication', /identity/, ({ pkg }) => { pkg.private = false }],
   ['unreviewed host', /DSH compatibility/, ({ pkg }) => { pkg.engines.dsh = '*' }],
+  ['implicit DSH ceiling', /DSH compatibility/, ({ pkg }) => { pkg.engines.dsh = '^0.3.0-rc.2' }],
+  ['capped host peer', /minimum version/, ({ pkg }) => { pkg.peerDependencies['@deepseek-ai/cordis'] = '~4.2.0' }],
   ['stale DSH peer', /DSH peer/, ({ pkg }) => { pkg.peerDependencies['@deepseek-ai/dsh-typert-protocol'] = '0.3.0-rc.2' }],
   ['runtime dependencies', /root field/, ({ pkg }) => { pkg.dependencies = { ws: '*' } }],
   ['workspace substitution', /root field/, ({ pkg }) => { pkg.workspaces = ['scripts'] }],

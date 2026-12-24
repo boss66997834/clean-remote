@@ -37,12 +37,35 @@ function fixture() {
   const post = (path: string, args: unknown, method = path) => gate.fetch(new Request(`${origin}/api/${path}`, {
     method: 'POST', body: JSON.stringify({ type: 'client-request', rpcId: 'check', method, payload: { args } }),
   }), signal)
-  return { seen, gate, signal, post }
+  return { seen, gate, signal, post, dsh }
 }
+
+test('a host without scoped transport support cannot start remote access', () => {
+  const { dsh } = fixture()
+  for (const service of [dsh.connection, dsh.webServer, dsh.typertGateway.wireStream]) {
+    for (const key of Object.keys(service)) {
+      const descriptor = Object.getOwnPropertyDescriptor(service, key)!
+      Reflect.deleteProperty(service, key)
+      assert.throws(() => createHostAdapter(dsh), /Missing DSH peer transport/)
+      Object.defineProperty(service, key, descriptor)
+    }
+  }
+})
+
+test('legacy history RPC is routed only to the reviewed events endpoint', async () => {
+  const { post, seen, gate, signal } = fixture()
+  assert.equal(allowsEndpoint('session/page'), false)
+  assert.throws(() => gate.openStream('session/page', {}, (async function* () {})(), signal), /not available/)
+  const denied = await post('session/page', {}, 'credentials/set')
+  assert.equal((await denied.json()).result.error.code, 'remote-access/forbidden')
+  await post('session/page', { request: { address: { kind: 'session', sessionId: 'test' } } })
+  assert.deepEqual(seen, ['/api/session/events'])
+})
 
 test('only reviewed actions reach the gateway, over either transport', async () => {
   const { seen, gate, signal, post } = fixture()
   for (const endpoint of [
+    'workspace/updateEnvironment', 'workspace/checkResources',
     'session/modelCatalog', 'session/initializeDefaultModel', 'models/initializeDefaultModel', 'commands/execute',
     'permissionPresets/set', 'workspace/archiveAllSessions', 'terminal/create', 'cuaAccess/set', 'settings/replace',
     'pluginManager/installBundle', 'pluginManager/updateBundle', 'cleanRemoteDevices/checkUpdate',
@@ -56,9 +79,9 @@ test('only reviewed actions reach the gateway, over either transport', async () 
     assert.throws(() => gate.openStream(endpoint, {}, (async function* () {})(), signal), /not available/)
   }
   assert.deepEqual(seen, [])
-  for (const name of ['session/list', 'models/catalog', 'session/prompt', 'userQuestions/answer', '$events/result']) await post(name, {})
+  for (const name of ['session/list', 'session/events', 'models/catalog', 'session/prompt', 'userQuestions/answer', '$events/result']) await post(name, {})
   for await (const item of gate.openStream('session/follow', {}, (async function* () {})(), signal)) assert.equal(item, 'fixture')
-  assert.equal(seen.length, 6)
+  assert.equal(seen.length, 7)
 })
 
 test('session creation requires an existing workspace ID and never a raw directory', async () => {

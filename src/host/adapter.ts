@@ -1,4 +1,4 @@
-/** DSH 0.3 transport adapter. Paired devices receive their own scoped Peer.
+/** DSH transport adapter. Paired devices receive their own scoped Peer.
  * Resolve resources through the Host, never by opening a device-supplied path
  * on disk, sharing local cookies, or forwarding to a second HTTP origin.
  */
@@ -34,7 +34,13 @@ const ROOT_FILES = new Set([
 const PUBLIC_HEADERS = ['content-type', 'content-encoding', 'etag', 'last-modified']
 
 export function createHostAdapter(dsh: DshServices): HostAdapter {
-  const api = dsh.connection.createSharedFetchHandler('/api')
+  // A newer Host can pass the version floor but lack the scoped transport.
+  // Stop before relay registration; never fall back to the local browser Peer.
+  const stream = dsh.typertGateway.wireStream
+  const api = dsh.connection.createSharedFetchHandler?.('/api')
+  if (typeof api?.fetch !== 'function' || typeof dsh.connection.createPeer !== 'function'
+    || typeof dsh.webServer.readResource !== 'function' || typeof stream?.open !== 'function'
+    || typeof stream.failure !== 'function') throw new Error('Missing DSH peer transport')
   return {
     createPeer: () => dsh.connection.createPeer({ principal: { kind: 'owner' }, interactions: 'answer' }),
     async page(request, peer) {
