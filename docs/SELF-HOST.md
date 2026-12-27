@@ -1,6 +1,8 @@
 # 在自己的服务器部署中继
 
-适用版本：`0.1.4`，要求 Windows DSH `>=0.3.0-rc.2`。本次联验使用 `0.4.0-rc.1`。真实手机跨网、安装与升级、混合版本请按照[演示清单](VERIFICATION.md)确认。
+适用版本：`0.1.5`，要求 Windows DSH `>=0.3.0-rc.2`。本次联验使用 `0.4.0-rc.1`。真实手机跨网、安装与升级、混合版本请按照[演示清单](VERIFICATION.md)确认。
+
+**配置助手**：在「设置 → clean-remote」展开即可查看服务器安装清单和 HTTPS 地址示例。点击获取中继包地址后，会显示 GitHub 正式版与同一版本的指南。已有中继可跳过安装，直接填写地址和中继密钥或导入 JSON。从 0.1.4 升级只更新电脑插件即可。
 
 **从 0.1.2 或 0.1.3 升级**：只更新电脑插件即可，中继和手机网页无需重新部署。旧版运行记录无法判断上次是否正常结束，首次遇到时请在电脑核对一次。带前缀文件与短名安装包内容完全相同，只安装一个。若 DSH 因版本不兼容跳过旧插件，查新入口不可用，请按下段手动升级。
 
@@ -21,9 +23,9 @@
 下载的发布包须先[核对项目签名](ARTIFACTS.md)。自行构建的包请参考[源码构建步骤](../CONTRIBUTING.md)，不要套用另一份归档的签名。在电脑上记录包的 SHA-256，再用 SFTP 上传。以下 Linux 命令由专用非管理员账户逐条执行，需要 Node.js ≥ 24.22.1 和 tar。先比对摘要，一致后再解压到新目录。
 
 ```sh
-sha256sum clean-remote-0.1.4.tgz
-mkdir clean-remote-0.1.4 && tar -xzf clean-remote-0.1.4.tgz -C clean-remote-0.1.4
-cd clean-remote-0.1.4
+sha256sum clean-remote-0.1.5.tgz
+mkdir clean-remote-0.1.5 && tar -xzf clean-remote-0.1.5.tgz -C clean-remote-0.1.5
+cd clean-remote-0.1.5
 node package/lib/relay.js --help
 ```
 

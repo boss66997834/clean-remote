@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { checkRelease } from '../src/host/updates.ts'
+import { relayGuides } from '../src/client/setup.ts'
 
 const api = 'https://api.github.com/repositories/1498909218'
 const repo = 'https://github.com/example/clean-remote'
@@ -54,6 +55,25 @@ test('manual checks compare stable versions numerically and contact only the fix
     assert.equal(init?.body, undefined)
     assert.deepEqual(Object.keys(init?.headers ?? {}).sort(), ['accept', 'user-agent'])
   })
+})
+
+test('setup links use only the checked release and its own documentation tag', async t => {
+  const { release, manifest } = fixture('0.1.4')
+  const requests = network(t, url => Response.json(url.endsWith('/latest') ? release : manifest))
+  assert.equal(relayGuides(), undefined)
+  assert.equal(relayGuides({ state: 'error', reason: 'network' }), undefined)
+  assert.equal(requests.length, 0)
+  const result = await checkRelease('0.1.4', lifetime)
+  assert.ok(result.state === 'current')
+  assert.deepEqual(relayGuides(result), {
+    page: release.html_url, version: '0.1.4',
+    guide: `${repo}/blob/v0.1.4/docs/SELF-HOST.md`, signatures: `${repo}/blob/v0.1.4/docs/ARTIFACTS.md`,
+  })
+  for (const page of [release.html_url + '?query', release.html_url.replace('github.com', 'github.com.example.invalid'),
+    release.html_url.replace('clean-remote', 'other'), release.html_url.replace('0.1.4', '0.1.3')]) {
+    assert.equal(relayGuides({ ...result, page }), undefined)
+  }
+  assert.equal(requests.length, 2, 'no extra requests for setup links')
 })
 
 test('a signed short name works alone and takes priority over the legacy pair regardless of order', async t => {

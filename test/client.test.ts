@@ -1,8 +1,31 @@
 /** Contract checks only: no simulated rendering or browser claims. */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import test from 'node:test'
+import { dictionaries } from '../src/client/locale.ts'
+import { relayExample, setupLinks } from '../src/client/setup.ts'
+import { relayBase } from '../src/protocol/relay.ts'
 import { descriptors } from '../src/typert.ts'
+
+test('the bilingual setup checklist matches the packaged runtime and links only to official sites', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  const built = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.equal(relayBase(relayExample), relayExample)
+  assert.equal(new URL(relayExample).hostname, 'relay.example.org')
+  assert.ok(built.includes(relayExample))
+  for (const labels of Object.values(dictionaries)) {
+    assert.ok(labels.setupPackages.includes(`Node.js ${pkg.engines.node.replace('>=', '≥ ')}`))
+    assert.match(labels.setupProxy, /HTTPS.*WebSocket/)
+    assert.match(labels.setupConnect, /SSH/)
+    assert.ok(labels.setupAssistant && labels.setupFind && labels.setupGuide && labels.setupVerify)
+  }
+  for (const href of Object.values(setupLinks)) {
+    const url = new URL(href)
+    assert.ok(['https://nodejs.org', 'https://www.gnu.org', 'https://nginx.org'].includes(url.origin))
+    assert.ok(!url.username && !url.password && !url.search && !url.hash && built.includes(href))
+  }
+})
 
 test('built settings module loads once, disposes old registrations, and stays absent on remote browsers', async t => {
   const npm = createRequire(import.meta.url)
