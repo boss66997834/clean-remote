@@ -129,10 +129,11 @@ export class RemoteAccess {
     return this.#pairing.decide(key, approved)
   }
 
-  /** Close every channel for this key before waiting on disk. A failed
-   * revocation stops the listener and all remaining connections, never retries. */
+  /** Block re-entry and reserve the removal before notifying the phone. Close
+   * every channel for this key before waiting for the full device-list write. */
   async revoke(key: string): Promise<void> {
     try {
+      this.#options.store.beginRemoval(key)
       this.#connections.revoke(key)
       await this.#options.store.remove(key)
     } catch (error) {

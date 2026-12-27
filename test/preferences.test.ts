@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseEnv } from 'node:util'
-import { canSaveKey, canStart, invalidWait, readAccessDraft, waitFields } from '../src/client/drafts.ts'
+import { canSaveKey, canStart, deviceListVersion, invalidWait, pauseAction, readAccessDraft, retainRemoval, reviewedList, waitFields } from '../src/client/drafts.ts'
 import { ConfigurationError, relayConfig } from '../src/relay/config.ts'
 import { encodeAccessFile, MAX_ACCESS_BYTES, parseAccessFile, validAccessKey } from '../src/protocol/access.ts'
 import { formatPairingLink, newInvite, parsePairingLink } from '../src/protocol/auth.ts'
@@ -74,6 +74,55 @@ test('turn-off and device actions take precedence over slow diagnostics, not ove
   assert.equal(canStart('test', 'switch', false), false)
   assert.equal(canStart('test', 'test', true), false)
   assert.equal(canStart('save', 'switch', true), false)
+})
+
+test('polling errors retain removal warnings but never a stale review or approval', () => {
+  const pending = { state: 'paused', hostId: 'test', devices: [], reason: 'removal', pendingRemoval: 'one' } as const
+  assert.equal(retainRemoval(pending), pending)
+  assert.equal(retainRemoval({ ...pending, reason: 'review', pendingRemoval: undefined, reviewToken: 'old' }), undefined)
+  assert.equal(retainRemoval({ state: 'off' }), undefined)
+  assert.equal(retainRemoval(), undefined)
+})
+
+test('only an enabled review can resume with the token from that snapshot', () => {
+  for (const reason of ['review', 'changed'] as const) {
+    const pause = { reason, reviewToken: 'current' }
+    assert.deepEqual(pauseAction(pause, true), { kind: 'confirmResume', reviewToken: 'current' })
+    assert.deepEqual(pauseAction(pause, false), { kind: 'confirmReview' })
+    for (const reviewToken of [undefined, '']) {
+      assert.equal(pauseAction({ reason, reviewToken }, true).kind, 'turnOffFirst')
+      assert.equal(pauseAction({ reason, reviewToken }, false).kind, 'confirmReview')
+    }
+  }
+})
+
+test('a busy host only allows rechecking and a pending removal requires an offline retry', () => {
+  for (const enabled of [true, false]) {
+    const pending = { pendingRemoval: 'device', reviewToken: 'stale' }
+    assert.deepEqual(pauseAction({ reason: 'busy', ...pending }, enabled), { kind: 'recheck' })
+    for (const pause of [{ reason: 'removal' }, { reason: 'removal', ...pending }, { reason: 'changed', ...pending }] as const) {
+      assert.equal(pauseAction(pause, enabled).kind, enabled ? 'turnOffFirst' : 'retryRemoval')
+    }
+  }
+})
+
+test('only the same device list after an explicit offline review covers the next switch-on', () => {
+  const device = { key: 'one', name: 'Phone', pairedAt: '2026-01-01', connections: 0 }
+  const off = { state: 'off', hostId: 'host', devices: [device] } as const
+  const before = { ...off, state: 'paused', reason: 'review' } as const
+  const list = deviceListVersion(off)
+  assert.ok(list)
+  assert.equal(reviewedList(before, off), list)
+  assert.equal(reviewedList({ ...before, reason: 'changed' }, off), list)
+  assert.equal(reviewedList(off, off), undefined)
+  assert.equal(reviewedList({ ...before, reason: 'removal' }, off), undefined)
+  assert.equal(reviewedList({ ...before, reason: 'busy' }, off), undefined)
+  assert.equal(reviewedList(before, { ...off, state: 'failed' }), undefined)
+  assert.equal(reviewedList(before, { ...off, hostId: 'other' }), undefined)
+  for (const change of [{ key: 'two' }, { name: 'Tablet' }, { pairedAt: '2026-01-02' }]) {
+    assert.equal(reviewedList(before, { ...off, devices: [{ ...device, ...change }] }), undefined)
+  }
+  assert.equal(deviceListVersion({ ...off, devices: [] }), undefined)
 })
 
 test('default and fixed waits are independent of partial number input', () => {

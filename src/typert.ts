@@ -31,6 +31,7 @@ export const descriptors = [
   method('decide', [parameter('key', z.string()), parameter('approved', z.boolean())]),
   method('revoke', [parameter('key', z.string()), parameter('hostId', z.string())]),
   method('recover', [parameter('hostId', z.string())]),
+  method('resume', [parameter('hostId', z.string()), parameter('reviewToken', z.string().min(1))]),
 ]
 
 export const TYPERT = { package: pkg, face: 'host', schemas: [], invocations: descriptors, model: { services: [], events: [], objects: [] } }

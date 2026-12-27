@@ -1,7 +1,8 @@
 /** Run inside DSH Node. No profile or real credentials. Only --check-github opts into public requests. */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire, registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -235,7 +236,8 @@ try {
   const wrongMethod = { ...request('credentials/set'), url: '/api/models/catalog' }
   assert.equal((await (await client.fetch(wrongMethod)).json()).result.error.code, 'gateway/bad-request')
   for (const denied of ['workspace/updateEnvironment', 'models/initializeDefaultModel', 'credentials/describe', 'terminal/create', 'cleanRemoteDevices/status',
-    'cleanRemoteDevices/revoke', 'cleanRemoteDevices/recover', 'cleanRemoteDevices/checkUpdate', 'pluginManager/installBundle', 'permissionPresets/set']) {
+    'cleanRemoteDevices/revoke', 'cleanRemoteDevices/recover', 'cleanRemoteDevices/resume', 'cleanRemoteDevices/retry',
+    'cleanRemoteDevices/checkUpdate', 'pluginManager/installBundle', 'permissionPresets/set']) {
     assert.equal((await invoke(denied)).error.code, 'remote-access/forbidden')
   }
   console.log('PASS encrypted DSH resource load + real ModelController; mutations and device administration denied')
@@ -287,9 +289,37 @@ try {
   assert.equal(former.t, 'rejected')
   assert.equal(former.reason, 'unknown-device')
   console.log('PASS local revocation while switched off; after re-enabling, prior authorization is rejected')
+  const trusted = await pairDevice({ authTimeoutSec: 20, retrySec: 8 })
   await fiber.dispose()
   assert.equal(ctx.get('cleanRemoteDevices'), undefined)
   console.log('PASS active device revocation, service disposal')
+
+  const store = join(home, 'plugins', 'clean-remote', createHash('sha256').update(url).digest('hex'), 'state.json')
+  const owner = fileURLToPath(new URL('../test/fixtures/owner.ts', import.meta.url))
+  const interrupted = spawnSync(process.execPath, [owner, store, 'start'], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit', timeout: 8000, windowsHide: true,
+  })
+  assert.equal(interrupted.status, 0, 'interrupted owner fixture')
+  const settings = { enabled: true, relay: url, ...prefs }
+  const automatic = await ctx.plugin(Plugin, settings)
+  await until(async () => (await local('status')).link?.state === 'online')
+  assert.equal((await local('status')).restored, true)
+  assert.equal((await connectDevice(trusted.paired, trusted.device, false)).t, 'ready')
+  phone.close()
+  assert.equal((await connectDevice(second.paired, second.device, false)).reason, 'unknown-device')
+  await automatic.dispose()
+  console.log('PASS automatic recovery reconnects the paired device without restoring revoked access')
+
+  await writeFile(`${store}.guard`, JSON.stringify({ hostId: trusted.paired.hostId, review: true }), { flag: 'wx', mode: 0o600 })
+  const legacy = await ctx.plugin(Plugin, settings)
+  const review = await local('status')
+  assert.equal(review.state, 'paused')
+  assert.equal(review.reason, 'review')
+  assert.equal((await local('retry')).state, 'paused')
+  assert.equal((await local('resume', { hostId: review.hostId, reviewToken: review.reviewToken })).state, 'on')
+  await until(async () => (await local('status')).link?.state === 'online')
+  await legacy.dispose()
+  console.log('PASS legacy review requires only one local confirmation and no settings toggle')
 } finally {
   phone?.close()
   socket?.close()

@@ -4,7 +4,7 @@ import type { SocketLike } from '../protocol/channel.ts'
 import { Close } from '../protocol/close-codes.ts'
 import { PROTOCOL } from '../protocol/constants.ts'
 import type { Timing } from '../protocol/timing.ts'
-import { parseControl, relayBase, RELAY_PATHS, signRegistration, type RelayCredential } from '../protocol/relay.ts'
+import { hostIdOf, parseControl, relayBase, RELAY_PATHS, signRegistration, type RelayCredential } from '../protocol/relay.ts'
 
 export type LinkState =
   | { readonly state: 'connecting'; readonly deadline: number }
@@ -18,7 +18,7 @@ export interface Admission { readonly credential: RelayCredential }
 export interface RelayLinkOptions {
   readonly relay: string
   credential(): Promise<Admission>
-  readonly identity: HostIdentity
+  readonly identity: Pick<HostIdentity, 'hostId' | 'signingKey'>
   accept(socket: SocketLike): void
   onState(state: LinkState): void
   readonly pingMs?: number
@@ -150,13 +150,17 @@ export class RelayLink {
   }
 }
 
-/** A probe never takes over a running Host and never retries. */
-export function probe(options: Pick<RelayLinkOptions, 'relay' | 'credential' | 'identity'>, signal: AbortSignal, timeoutMs = 10_000): Promise<LinkState> {
-  if (signal.aborted) return Promise.resolve({ state: 'stopped' })
+/** A throwaway registration checks the access key without replacing a live Host,
+ * even if the settings panel predates that Host. No identity is stored. */
+export async function probe(options: Pick<RelayLinkOptions, 'relay' | 'credential'>, signal: AbortSignal, timeoutMs = 10_000): Promise<LinkState> {
+  if (signal.aborted) return { state: 'stopped' }
+  const pair = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']) as CryptoKeyPair
+  const identity = { hostId: await hostIdOf(pair.publicKey), signingKey: pair.privateKey }
+  if (signal.aborted) return { state: 'stopped' }
   return new Promise(resolve => {
     const stop = (): void => { link.stop(); resolve({ state: 'stopped' }) }
     const link = new RelayLink({
-      ...options, registerMs: timeoutMs, accept: socket => socket.close(),
+      ...options, identity, registerMs: timeoutMs, accept: socket => socket.close(),
       onState(state) {
         if (state.state === 'connecting' || state.state === 'stopped') return
         signal.removeEventListener('abort', stop)

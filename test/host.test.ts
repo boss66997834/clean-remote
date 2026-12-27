@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import { HostStore } from '../src/devices/store.ts'
+import { RelayLink, type LinkState } from '../src/relay-link/link.ts'
 import { ACCESS_KEY_REF, descriptors } from '../src/typert.ts'
-import { ACCESS_KEY, startRelay, until } from './loopback.ts'
+import { ACCESS_KEY, startRelay, until, withKey } from './loopback.ts'
 
 type Plugin = typeof import('../src/plugin.ts')
 const { default: Devices } = await import(new URL('../lib/index.js', import.meta.url).href) as Plugin
@@ -94,6 +97,22 @@ async function seeded(path: string) {
   return store
 }
 
+function interruptOwner({ home, path }: Awaited<ReturnType<typeof setup>>, action: 'start' | 'pair' | 'revoke' | 'pending' = 'start') {
+  const entry = fileURLToPath(new URL('./fixtures/owner.ts', import.meta.url))
+  // Do not pass the test runner's environment or flags to the independent owner.
+  const child = spawnSync(process.execPath, [entry, path, action], {
+    cwd: home, env: { DSH_HOME: home }, stdio: 'inherit', timeout: 10_000, windowsHide: true,
+  })
+  assert.ifError(child.error)
+  assert.equal(child.status, 0, 'the owner must finish writing before the Host restarts')
+}
+
+async function legacySession(path: string) {
+  const { hostId } = (await seeded(path)).identity
+  await writeFile(`${path}.guard`, JSON.stringify({ hostId, review: true }), { flag: 'wx' })
+  return hostId
+}
+
 test('offline revocation needs no relay key or registration, targets one Host and survives reload', async t => {
   const env = await setup(t)
   const store = await seeded(env.path)
@@ -116,11 +135,225 @@ test('offline revocation needs no relay key or registration, targets one Host an
   assert.equal((await HostStore.existing(env.path))?.recovery, undefined)
 })
 
-test('interrupted sessions stay paused across credential changes until the owner reviews devices offline', async t => {
+for (const [action, keys] of [
+  ['start', ['one', 'two']],
+  ['pair', ['one', 'two', 'three']],
+  ['revoke', ['two']],
+] as const) {
+  test(`automatic recovery registers the same Host with the last committed devices after ${action}`, async t => {
+    const env = await setup(t)
+    const { hostId } = (await seeded(env.path)).identity
+    interruptOwner(env, action)
+    env.update(JSON.stringify({ relay: env.relay, accessKey: ACCESS_KEY }))
+    const { service, fiber } = await env.load(true)
+    const status = await service.status()
+    assert.equal(status.state, 'on')
+    assert.equal(status.restored, true)
+    assert.equal(status.hostId, hostId)
+    assert.deepEqual(status.devices.map(d => d.key), keys)
+    await until(async () => {
+      const current = await service.status()
+      return current.state === 'on' && current.link.state === 'online'
+    }, 'registration after recovery')
+    await fiber.dispose()
+    assert.equal((await HostStore.existing(env.path))?.recovery, undefined)
+  })
+}
+
+test('an interrupted Host stays off without reading credentials when disabled', async t => {
   const env = await setup(t)
-  const store = await seeded(env.path)
-  const { hostId } = store.identity
-  await store.arm() // simulate a process that ended without a clean stop
+  const { hostId } = (await seeded(env.path)).identity
+  interruptOwner(env)
+  env.update(JSON.stringify({ relay: env.relay, accessKey: ACCESS_KEY }))
+  const { service } = await env.load(false)
+  const status = await service.status()
+  assert.equal(status.state, 'off')
+  assert.equal(status.hostId, hostId)
+  assert.deepEqual(status.devices?.map(d => d.key), ['one', 'two'])
+  assert.equal((await service.retry()).state, 'off')
+  assert.equal(env.reads, 0)
+})
+
+test('exit immediately after blocking a live device cannot restore it on restart', async t => {
+  const env = await setup(t)
+  const { hostId } = (await seeded(env.path)).identity
+  interruptOwner(env, 'pending')
+  env.update(JSON.stringify({ relay: env.relay, accessKey: ACCESS_KEY }))
+  const first = await env.load(true)
+  const paused = await first.service.status()
+  assert.equal(paused.state, 'paused')
+  assert.equal(paused.reason, 'removal')
+  assert.equal(paused.pendingRemoval, 'one')
+  assert.equal(paused.reviewToken, undefined)
+  assert.equal((await first.service.retry()).state, 'paused')
+  assert.equal(env.reads, 0)
+  await first.fiber.dispose()
+  const off = await env.load(false)
+  assert.equal((await off.service.recover(hostId)).state, 'off')
+  await off.fiber.dispose()
+  const resumed = await env.load(true)
+  assert.deepEqual((await resumed.service.status()).devices?.map(d => d.key), ['two'])
+})
+
+test('a device list changed during a run cannot bypass review through a normal shutdown', async t => {
+  const env = await setup(t)
+  const owner = await seeded(env.path)
+  await owner.arm()
+  const stored = JSON.parse(await readFile(env.path, 'utf8'))
+  stored.devices.pop()
+  await writeFile(env.path, JSON.stringify(stored))
+  await owner.disarm()
+  env.update(JSON.stringify({ relay: env.relay, accessKey: ACCESS_KEY }))
+  const { service } = await env.load(true)
+  const review = await service.status()
+  assert.equal(review.state, 'paused')
+  assert.ok(review.reviewToken)
+  assert.deepEqual(review.devices.map(d => d.key), ['one'])
+  assert.equal(env.reads, 0)
+})
+
+test('a stale review cannot clear a newer revocation for the same device list', async t => {
+  const env = await setup(t)
+  const hostId = await legacySession(env.path)
+  const { service } = await env.load(true)
+  const review = await service.status()
+  assert.equal(review.state, 'paused')
+  assert.ok(review.reviewToken)
+  const guard = `${env.path}.guard`
+  const pending = JSON.stringify({ hostId, review: false, key: 'one' })
+  await writeFile(guard, pending)
+  await assert.rejects(service.resume(hostId, review.reviewToken))
+  assert.equal(await readFile(guard, 'utf8'), pending)
+  assert.equal(env.reads, 0)
+})
+
+test('two contenders for one interrupted run cannot both register', async t => {
+  const env = await setup(t)
+  await seeded(env.path)
+  interruptOwner(env)
+  const stores = await Promise.all([HostStore.open(env.path), HostStore.open(env.path)])
+  const outcomes = await Promise.allSettled(stores.map(store => store.arm()))
+  assert.equal(outcomes.filter(o => o.status === 'fulfilled' && o.value).length, 1)
+  assert.equal((await HostStore.open(env.path)).occupied, true)
+  await Promise.all(stores.map(store => store.disarm()))
+  assert.equal((await HostStore.open(env.path)).recovery, undefined)
+})
+
+test('an offline diagnostic never displaces a Host started after settings were opened', async t => {
+  const env = await setup(t)
+  const owner = await seeded(env.path)
+  env.update(JSON.stringify({ relay: env.relay, accessKey: ACCESS_KEY }))
+  const { service } = await env.load(false)
+  assert.equal((await service.status()).state, 'off')
+  const events: LinkState[] = []
+  const active = new RelayLink({ relay: env.relay, identity: owner.identity, credential: withKey(),
+    accept: () => assert.fail(), onState: state => events.push(state) })
+  await owner.arm()
+  try {
+    active.start()
+    await until(() => events.at(-1)?.state === 'online', 'other owner registered')
+    assert.deepEqual(await service.test(), { state: 'reached', link: { state: 'online' } })
+    assert.equal((await HostStore.open(env.path)).occupied, true)
+    assert.equal(events.at(-1)?.state, 'online')
+  } finally { active.stop(); await owner.disarm() }
+})
+
+test('a live owner blocks takeover until retry observes its clean release', async t => {
+  const env = await setup(t)
+  const owner = await seeded(env.path)
+  await owner.arm()
+  env.update(JSON.stringify({ relay: env.relay, accessKey: ACCESS_KEY }))
+  const { service } = await env.load(true)
+  const busy = await service.status()
+  assert.equal(busy.state, 'paused')
+  assert.equal(busy.reason, 'busy')
+  assert.equal(busy.reviewToken, undefined)
+  await assert.rejects(service.resume(owner.identity.hostId, 'invalid'))
+  await assert.rejects(service.revoke('two', owner.identity.hostId))
+  assert.equal((await service.retry()).state, 'paused')
+  assert.equal(env.reads, 0)
+  await owner.remove('one')
+  await owner.disarm()
+  const released = await service.retry()
+  assert.equal(released.state, 'on')
+  assert.equal(released.hostId, owner.identity.hostId)
+  assert.deepEqual(released.devices.map(d => d.key), ['two'])
+  assert.notEqual(released.restored, true)
+})
+
+test('a truncated recovery record reports a storage failure before reading credentials', async t => {
+  const env = await setup(t)
+  await seeded(env.path)
+  const guard = `${env.path}.guard`
+  await writeFile(guard, '{', { flag: 'wx' })
+  env.update(JSON.stringify({ relay: env.relay, accessKey: ACCESS_KEY }))
+  const { service } = await env.load(true)
+  const status = await service.status()
+  assert.equal(status.state, 'failed')
+  assert.equal(status.reason, 'storage')
+  assert.equal((await service.retry()).state, 'failed')
+  assert.equal(env.reads, 0)
+  assert.equal(await readFile(guard, 'utf8'), '{')
+})
+
+test('a manual device change requires confirmation of the exact list shown', async t => {
+  const env = await setup(t)
+  const { hostId } = (await seeded(env.path)).identity
+  interruptOwner(env)
+  const state = JSON.parse(await readFile(env.path, 'utf8'))
+  state.devices[0].key = 'three'
+  await writeFile(env.path, JSON.stringify(state))
+  env.update(JSON.stringify({ relay: env.relay, accessKey: ACCESS_KEY }))
+  const first = await env.load(true)
+  const changed = await first.service.status()
+  assert.equal(changed.state, 'paused')
+  assert.equal(changed.reason, 'changed')
+  assert.ok(changed.reviewToken)
+  assert.deepEqual(changed.devices.map(d => d.key), ['three', 'two'])
+  assert.equal((await first.service.retry()).state, 'paused')
+
+  // Replace a key without changing the device count while the review is open.
+  state.devices[0].key = 'four'
+  await writeFile(env.path, JSON.stringify(state))
+  await assert.rejects(first.service.resume(hostId, changed.reviewToken))
+  assert.equal(env.reads, 0)
+  await first.fiber.dispose()
+  const { service } = await env.load(true)
+  const current = await service.status()
+  assert.equal(current.state, 'paused')
+  assert.equal(current.reason, 'changed')
+  assert.ok(current.reviewToken)
+  await assert.rejects(service.resume(hostId, changed.reviewToken))
+  const confirmed = await service.resume(hostId, current.reviewToken)
+  assert.equal(confirmed.state, 'on')
+  assert.deepEqual(confirmed.devices.map(d => d.key), ['four', 'two'])
+})
+
+test('a legacy session needs one local confirmation for the correct Host and review token', async t => {
+  const env = await setup(t)
+  const hostId = await legacySession(env.path)
+  env.update(JSON.stringify({ relay: env.relay, accessKey: ACCESS_KEY }))
+  const { service, fiber } = await env.load(true)
+  const paused = await service.status()
+  assert.equal(paused.state, 'paused')
+  assert.equal(paused.reason, 'review')
+  assert.ok(paused.reviewToken)
+  await assert.rejects(service.resume('stale-host', paused.reviewToken))
+  await assert.rejects(service.resume(hostId, ''))
+  await assert.rejects(service.resume(hostId, 'invalid'))
+  assert.equal(env.reads, 0)
+  assert.equal((await service.resume(hostId, paused.reviewToken)).state, 'on')
+  await assert.rejects(service.resume(hostId, paused.reviewToken))
+  await fiber.dispose()
+  const next = await env.load(true)
+  const clean = await next.service.status()
+  assert.equal(clean.state, 'on')
+  assert.notEqual(clean.restored, true)
+})
+
+test('interrupted legacy sessions stay paused across credential changes until the owner reviews devices offline', async t => {
+  const env = await setup(t)
+  const hostId = await legacySession(env.path)
   const original = await env.load(true)
   env.update(JSON.stringify({ relay: env.relay, accessKey: ACCESS_KEY }))
   assert.equal((await original.service.retry()).state, 'paused')
@@ -129,6 +362,10 @@ test('interrupted sessions stay paused across credential changes until the owner
   await original.fiber.dispose()
   assert.equal(env.reads, 0)
   const off = await env.load(false)
+  const review = await off.service.status()
+  assert.equal(review.state, 'paused')
+  assert.equal(review.reason, 'review')
+  await assert.rejects(off.service.resume(hostId, review.reviewToken ?? 'invalid'))
   assert.equal((await off.service.revoke('one', hostId)).state, 'paused')
   await assert.rejects(off.service.recover('stale-host'), /Refresh/)
   assert.equal((await off.service.recover(hostId)).state, 'off')
@@ -187,6 +424,7 @@ test('an unavailable offline marker keeps access suspended and can be retried wi
   try {
     const blocked = await service.revoke('one', hostId)
     assert.equal(blocked.state, 'paused')
+    assert.equal(blocked.reason, 'removal')
     assert.equal(blocked.pendingRemoval, 'one')
     await assert.rejects(service.recover(hostId), /Could not verify/)
     assert.equal((await service.retry()).state, 'paused')
@@ -210,8 +448,10 @@ test('a failed device write stops service, survives reload and can be retried on
   try {
     const status = await active.service.revoke('one', hostId)
     assert.equal(status.state, 'paused')
+    assert.equal(status.reason, 'removal')
     assert.equal(status.pendingRemoval, 'one')
     assert.equal((await active.service.retry()).state, 'paused')
+    await assert.rejects(active.service.resume(hostId, 'invalid'))
     await assert.rejects(active.service.createInvite(), /not running/)
     await assert.rejects(active.service.recover(hostId), /Turn remote access off/)
   } finally {
@@ -223,7 +463,13 @@ test('a failed device write stops service, survives reload and can be retried on
   const restart = await env.load(true)
   const paused = await restart.service.status()
   assert.equal(paused.state, 'paused')
+  assert.equal(paused.reason, 'removal')
   assert.equal(paused.pendingRemoval, 'one')
+  assert.equal(paused.reviewToken, undefined)
+  // @ts-expect-error A missing argument must never match the absent removal token.
+  await assert.rejects(restart.service.resume(hostId))
+  await assert.rejects(restart.service.resume(hostId, 'invalid'))
+  assert.equal((await restart.service.retry()).state, 'paused')
   assert.equal(env.reads, before)
   await restart.fiber.dispose()
   const off = await env.load(false)
@@ -314,7 +560,7 @@ test('a change of relay creates a new identity, returning restores only that rel
 })
 
 test('relay health and key admission are separate; a probe leaves the service off', async t => {
-  const { load, relay, update } = await setup(t)
+  const { load, relay, update, home } = await setup(t)
   const { service } = await load(false)
   update(JSON.stringify({ relay, accessKey: ACCESS_KEY + 'invalid' }))
   const result = await service.test()
@@ -323,4 +569,5 @@ test('relay health and key admission are separate; a probe leaves the service of
   const both = await Promise.all([service.test(), service.test()])
   for (const r of both) assert.deepEqual(r, { state: 'reached', link: { state: 'online' } })
   assert.equal((await service.status()).state, 'off')
+  assert.deepEqual(await readdir(home), [], 'no long-term identity for a test')
 })

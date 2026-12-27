@@ -40,12 +40,13 @@ function fakeAdapter() {
 async function startHost(t: TestContext, relay: string, overrides: Partial<RemoteAccessOptions> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'remote-access-'))
   const store = await HostStore.open(join(dir, 'state.json'))
+  await store.arm()
   const { adapter, seen } = fakeAdapter()
   const access = new RemoteAccess({ adapter, store, relay, credential: withKey(), hostName: 'Lab PC', warn: () => {}, ...overrides })
   access.start()
   t.after(async () => {
     access.stop()
-    await store.flush()
+    await store.disarm()
     await rm(dir, { recursive: true, force: true })
   })
   return { access, seen, store }

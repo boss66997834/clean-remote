@@ -8,7 +8,7 @@ import { relayBase } from '../protocol/relay.ts'
 import { timing, type Timing } from '../protocol/timing.ts'
 import TYPERT, { ACCESS_KEY_REF } from '../typert.ts'
 import { Devices } from './devices.tsx'
-import { canSaveKey, canStart, readAccessDraft, type KeyDraft, type Operation } from './drafts.ts'
+import { canSaveKey, canStart, deviceListVersion, readAccessDraft, retainRemoval, reviewedList, type KeyDraft, type Operation } from './drafts.ts'
 import { dictionaries, NS, type Key } from './locale.ts'
 import { styles } from './styles.ts'
 import { UpdateCard } from './updates.tsx'
@@ -41,6 +41,7 @@ export interface Service {
   decide(key: string, approved: boolean): Result
   revoke(key: string, hostId: string): Result
   recover(hostId: string): Result
+  resume(hostId: string, reviewToken: string): Result
 }
 interface KeyInfo { configured: boolean; writable: boolean }
 interface Credentials {
@@ -81,10 +82,12 @@ async function keyInfo(credentials: Credentials): Promise<KeyInfo> {
 }
 
 type Running = Extract<PanelStatus, { state: 'on' }>
-function linkMessage(link: Running['link']): Key {
+const pauseMessage = { busy: 'instanceBusy', review: 'legacyReview', changed: 'devicesChanged', removal: 'removeFailed' } as const
+function linkMessage({ link, restored }: Running): Key {
   switch (link.state) {
-    case 'online': return 'linkOnline'
-    case 'offline': return 'linkOffline'
+    case 'online': return restored ? 'linkRestored' : 'linkOnline'
+    case 'offline': return link.reason === 'registration timed out' ? 'linkTimeout'
+      : link.reason === 'relay did not answer' ? 'linkHeartbeat' : 'linkOffline'
     case 'refused': return link.code === Close.upgradeRequired ? 'linkUpgrade' : 'linkRefused'
     case 'replaced': return 'linkReplaced'
     case 'stopped': return 'failed'
@@ -119,7 +122,7 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
   const [error, setError] = useState<Key>()
   const [notice, setNotice] = useState<Key>()
   const [draft, setDraft] = useState<Draft>()
-  const [enableReview, setEnableReview] = useState<string>()
+  const [enableReview, setEnableReview] = useState<{ list: string; confirmed: boolean }>()
   const [result, setResult] = useState<RelayTest>()
   const selectFile = useRef<HTMLInputElement>(null)
   const pending = useRef<AccessSettings | undefined>(undefined)
@@ -132,18 +135,23 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
   const relay = relayBase(fields.relay.trim())
   const changedRelay = savedRelay !== relay
   const dirty = !!draft || keyDraft !== 'empty'
-  const listVersion = !enabled && !dirty && status?.state === 'off' && status.devices?.length
-    ? JSON.stringify([status.hostId, ...status.devices.map(d => d.key)]) : undefined
-  const confirmingEnable = !!listVersion && enableReview === listVersion
+  const listVersion = !enabled && !dirty && status?.state === 'off' ? deviceListVersion(status) : undefined
+  const review = enableReview?.list === listVersion ? enableReview : undefined
+  const confirmingEnable = !!review && !review.confirmed
   const conflict = dirty && fields.revision !== snapshot.revision
   const configured = !!savedRelay && key?.configured === true
-  const locked = !!busy || !snapshot.writable || paused
+  const locked = !!busy || !snapshot.writable || !status || paused
+  const showFields = !paused && !confirmingEnable && (!!status || dirty)
   const requiresKey = changedRelay || !configured
   const canSave = !!relay && !!key && !locked && !conflict && dirty && canSaveKey(keyDraft, requiresKey, key.writable)
   const canGenerate = !enabled && !locked && !!key?.writable && !!relay && !conflict && requiresKey &&
     (keyDraft === 'empty' || keyDraft === 'reenter')
   const staged = keyDraft === 'imported' || keyDraft === 'generated'
   const retained = !requiresKey && keyDraft === 'empty'
+
+  useEffect(() => {
+    if (enableReview && !review) setEnableReview(undefined)
+  }, [enableReview, review])
 
   useEffect(() => {
     let live = true
@@ -161,7 +169,7 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
         const next = await unwrap(service.status())
         if (live) { setStatus(next); setStatusFailed(false) }
       } catch {
-        if (live) { setStatus(undefined); setStatusFailed(true) }
+        if (live) { setStatus(retainRemoval); setStatusFailed(true) }
       }
       if (live) timer = window.setTimeout(poll, busy === 'test' ? 500 : enabled ? 1000 : 3000)
     }
@@ -251,7 +259,7 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
   const toggle = () => run('switch', 'saveFailed', async () => {
     setEnableReview(undefined)
     if (!await form.mutate([{ op: 'set', path: ['enabled'], value: !enabled }], snapshot.revision)) return setError('saveFailed')
-    setStatus(undefined)
+    setStatus(retainRemoval)
     setStatusFailed(false)
     reset()
   })
@@ -277,46 +285,56 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
       ], revision)
     } catch { return false } finally { setBusy(undefined) }
   }
-  const act = (action: () => Result, success?: Key) => run('device', success === 'recovered' ? 'recoveryFailed' : 'actionFailed', async () => {
+  const act = (action: () => Result, success?: Key, failure: Key = 'actionFailed') => run('device', failure, async () => {
     setEnableReview(undefined)
     const updated = await unwrap(action())
     setStatus(updated)
-    if (success && updated.state !== 'paused') setNotice(success)
-    else if (success && updated.state === 'paused' && !updated.pendingRemoval) setNotice('revokedReview')
+    if (success === 'recovered' && updated.state === 'off') {
+      const list = reviewedList(status, updated)
+      if (list) setEnableReview({ list, confirmed: true })
+      if (list || !updated.devices?.length) setNotice('recovered')
+    } else if (success === 'revoked') {
+      if (updated.state === 'off' || updated.state === 'on') setNotice('revoked')
+      else if (updated.state === 'paused' && (updated.reason === 'review' || updated.reason === 'changed')) setNotice('revokedReview')
+    }
     setStatusFailed(false)
   })
   const running = enabled && status?.state === 'on' ? status : undefined
-  const summary: Key = statusFailed ? 'statusFailed' : paused ? 'paused'
-    : !enabled ? (status?.state === 'failed' ? 'localFailed' : next ?? (configured && !dirty ? 'disabled' : 'setup'))
-    : running ? linkMessage(running.link)
-      : status?.state === 'failed' ? 'failed' : status?.state === 'off' ? 'unconfigured' : 'linkConnecting'
-  const retry = status?.state === 'failed' || (running && ['offline', 'refused', 'replaced'].includes(running.link.state))
+  const summary: Key = paused ? pauseMessage[status.reason] : statusFailed ? 'statusFailed' : !status ? 'loading'
+    : status?.state === 'failed' ? (!enabled || status.reason === 'storage' ? 'localFailed' : 'failed')
+    : !enabled ? next ?? (configured && !dirty ? 'disabled' : 'setup')
+    : running ? linkMessage(running) : status?.state === 'off' ? 'unconfigured' : 'linkConnecting'
+  const occupied = paused && status.reason === 'busy'
+  const retry = occupied || status?.state === 'failed' || (running && ['offline', 'refused', 'replaced'].includes(running.link.state))
   return (
     <>
       <section className="card" aria-label={t('enabled')}>
         <div className="row">
           <div className="grow">
             {t('enabled')}
-            <p role="status" className={summary === 'linkOnline' ? 'notice' : undefined}>{t(summary)}{' '}
+            <p role="status" className={running?.link.state === 'online' ? 'notice' : undefined}>
+              {paused && enabled && <>{t('paused')} </>}{t(summary)}{' '}
+              {paused && statusFailed && t('statusFailed')}
               {running?.link.state === 'offline' && <Countdown deadline={running.link.retryAt} label="retryIn" t={t} />}
               {running?.link.state === 'connecting' && <Countdown deadline={running.link.deadline} label="checking" t={t} />}
             </p>
           </div>
-          {retry && <button type="button" disabled={!!busy} onClick={() => act(() => service.retry())}>{t('retry')}</button>}
+          {retry && <button type="button" disabled={!!busy} onClick={() => act(() => service.retry())}>{t(occupied ? 'recheck' : 'retry')}</button>}
           <button type="button" role="switch" aria-checked={enabled} aria-label={t('enabled')}
             disabled={!snapshot.writable || !canStart(busy, 'switch', enabled) || (!enabled && (dirty || !configured || !status || status.state !== 'off'))}
-            onClick={() => listVersion ? setEnableReview(confirmingEnable ? undefined : listVersion) : toggle()} />
+            onClick={() => listVersion && !review?.confirmed
+              ? setEnableReview(confirmingEnable ? undefined : { list: listVersion, confirmed: false }) : toggle()} />
         </div>
         {confirmingEnable && <p role="alert">{t('reviewBeforeEnable')}</p>}
-        <div className="stack">
-          {!confirmingEnable && <>
+        {(showFields || !snapshot.writable || notice || (error && error !== 'actionFailed')) && <div className="stack">
+          {showFields && <>
             <div className="relay-input">
               <label className="field">{t('relay')}
                 <input type="url" autoComplete="off" spellCheck={false} placeholder={t('relayExample')}
                   disabled={locked || enabled} value={fields.relay} aria-invalid={!!fields.relay && !relay}
                   onChange={event => { clearPassword(keyDraft !== 'empty'); edit({ relay: event.currentTarget.value }) }} />
               </label>
-              {!enabled && !paused && <>
+              {!enabled && <>
                 <input hidden type="file" ref={selectFile} accept=".json,application/json" onChange={event => {
                   const file = event.currentTarget.files?.[0]
                   event.currentTarget.value = ''
@@ -329,7 +347,7 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
             {fields.relay && !relay && <p role="alert">{t('invalidRelay')}</p>}
             <label className="field">{t('accessKey')}
               <input type="password" autoComplete="new-password" spellCheck={false} ref={password}
-                placeholder={t(staged ? 'keyStaged' : retained ? enabled || paused ? 'keySaved' : 'keySet' : 'keyPlaceholder')}
+                placeholder={t(staged ? 'keyStaged' : retained ? enabled ? 'keySaved' : 'keySet' : 'keyPlaceholder')}
                 disabled={locked || enabled || !key?.writable} aria-invalid={keyDraft === 'invalid'}
                 onChange={event => {
                   pending.current = undefined
@@ -343,7 +361,7 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
               {!enabled && key && !key.writable && <span>{t('keyReadOnly')}</span>}
             </label>
             {staged && <p role="status" className="notice">{t(keyDraft === 'imported' ? 'imported' : 'generated')} {key?.configured && t('replace')}</p>}
-            {enabled || paused ? <p>{settings.hostName && <><bdi>{settings.hostName}</bdi> · </>}{t(paused ? enabled ? 'turnOffFirst' : 'keepOff' : 'editHint')}</p>
+            {enabled ? <p>{settings.hostName && <><bdi>{settings.hostName}</bdi> · </>}{t('editHint')}</p>
               : <details>
                 <summary>{t('moreOptions')}</summary>
                 <label className="field">{t('hostName')}
@@ -357,30 +375,30 @@ function Panel({ form, service, credentials, t, settings, snapshot }: Props & { 
               </details>}
           </>}
           {!snapshot.writable && <p>{t('readOnly')}</p>}
-          {key === null && <div className="actions">
+          {showFields && key === null && <div className="actions">
             <p role="alert">{t('keyUnavailable')}</p>
             <button type="button" onClick={() => { setKey(undefined); setRefresh(value => value + 1) }}>{t('retry')}</button>
           </div>}
           {!busy && conflict && error !== 'changed' && <p role="alert">{t('changed')}</p>}
-          {relay?.startsWith('http:') && <p>{t('loopback')}</p>}
-          {!paused && !confirmingEnable && <div className="actions">
+          {showFields && relay?.startsWith('http:') && <p>{t('loopback')}</p>}
+          {showFields && <div className="actions">
             {!enabled && <button type="button" className={canSave ? 'primary' : undefined} disabled={!canSave} onClick={save}>{t(busy === 'save' ? 'saving' : staged ? 'confirmSave' : 'save')}</button>}
-            <button type="button" className={next === 'testNext' ? 'primary' : undefined} disabled={!!busy || dirty || !configured} onClick={test}>{t(busy === 'test' ? 'testing' : 'test')}</button>
+            <button type="button" className={next === 'testNext' ? 'primary' : undefined} disabled={!!busy || dirty || !configured || !status || (status.state === 'failed' && status.reason === 'storage')} onClick={test}>{t(busy === 'test' ? 'testing' : 'test')}</button>
             {dirty && <button type="button" disabled={!!busy} onClick={reset}>{t('cancel')}</button>}
           </div>}
           {busy === 'test' && <progress aria-label={t('testing')} />}
           {!paused && (result || (busy === 'test' && status?.check)) && <Checks result={result} progress={busy === 'test' ? status?.check : undefined} t={t} />}
           {notice && <p role="status" className="notice">{t(notice)}</p>}
           {error && error !== 'actionFailed' && <p role="alert">{t(error)}</p>}
-        </div>
+        </div>}
       </section>
       {error === 'actionFailed' && <p role="alert">{t(error)}</p>}
-      <Devices key={status?.hostId} status={status} relay={savedRelay} enabled={enabled} service={service} act={act}
+      {status && <Devices key={status.hostId} status={status} relay={savedRelay} enabled={enabled} service={service} act={act}
         confirmEnable={confirmingEnable && configured && !locked ? toggle : undefined} cancelEnable={() => setEnableReview(undefined)}
-        busy={!canStart(busy, 'device', enabled) || (changedRelay && !paused)} t={t} />
-      <details><summary>{t('waitTitle')}</summary>
+        busy={statusFailed || !canStart(busy, 'device', enabled) || (changedRelay && !paused)} t={t} />}
+      {status && !paused && <details><summary>{t('waitTitle')}</summary>
         <WaitSettings saved={timing(settings)} revision={snapshot.revision} disabled={locked || dirty} saving={busy === 'waits'} save={saveTiming} t={t} />
-      </details>
+      </details>}
     </>
   )
 }

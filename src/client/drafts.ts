@@ -1,3 +1,4 @@
+import type { PanelStatus } from '../plugin.ts'
 import { MAX_ACCESS_BYTES, parseAccessFile, type AccessSettings } from '../protocol/access.ts'
 import { MIN_TIMEOUT, validSeconds, type Timing } from '../protocol/timing.ts'
 
@@ -34,4 +35,34 @@ export function invalidWait(fields: WaitFields, key: keyof Timing): boolean {
 export type Operation = 'save' | 'test' | 'switch' | 'device' | 'import' | 'waits'
 export function canStart(busy: Operation | undefined, next: Operation, enabled: boolean): boolean {
   return !busy || (busy === 'test' && (next === 'device' || (enabled && next === 'switch')))
+}
+
+type Pause = Pick<Extract<PanelStatus, { state: 'paused' }>, 'reason' | 'pendingRemoval' | 'reviewToken'>
+
+// A missing reply is not confirmation. Keep the warning, but never keep an
+// old invite, pending pairing or review action on a failed poll.
+export function retainRemoval(previous?: PanelStatus) {
+  return previous?.state === 'paused' && previous.reason === 'removal' ? previous : undefined
+}
+
+export function pauseAction({ reason, pendingRemoval, reviewToken }: Pause, enabled: boolean) {
+  if (reason === 'busy') return { kind: 'recheck' } as const
+  if (reason === 'removal' || pendingRemoval) return { kind: enabled ? 'turnOffFirst' : 'retryRemoval' } as const
+  if (reason === 'review' || reason === 'changed') {
+    if (!enabled) return { kind: 'confirmReview' } as const
+    if (reviewToken) return { kind: 'confirmResume', reviewToken } as const
+  }
+  return { kind: 'turnOffFirst' } as const
+}
+
+export function deviceListVersion(status: PanelStatus) {
+  if (!status.hostId || !status.devices?.length) return
+  return JSON.stringify([status.hostId, ...status.devices.map(d => [d.key, d.name, d.pairedAt, d.lastSeen])])
+}
+
+// Only an explicit offline review covers the next switch-on. Retrying a removal never does.
+export function reviewedList(before: PanelStatus | undefined, after: PanelStatus) {
+  if (before?.state !== 'paused' || pauseAction(before, false).kind !== 'confirmReview' || after.state !== 'off') return
+  const list = deviceListVersion(before)
+  return list === deviceListVersion(after) ? list : undefined
 }

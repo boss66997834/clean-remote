@@ -44,7 +44,7 @@ test('a control link retries dropped connections but a one-shot probe does not',
   const { identity } = await HostStore.open(join(dir, 'state.json'))
   const relay = await startRelay(t)
   const signal = new AbortController().signal
-  assert.deepEqual(await probe({ relay, identity, credential: withKey() }, signal), { state: 'online' })
+  assert.deepEqual(await probe({ relay, credential: withKey() }, signal), { state: 'online' })
   const srv = createServer()
   let count = 0
   srv.on('upgrade', (_req, socket) => { count++; socket.destroy() })

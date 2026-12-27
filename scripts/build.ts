@@ -56,7 +56,8 @@ await cp(new URL('src/web/static/', root), new URL('lib/web/', root), { recursiv
 
 // Each bundled package directory, nested ones included.
 const bundled = new Set<string>()
-const peerImports = new Set(['react', 'react/jsx-runtime', '@deepseek-ai/dsh-home-paths', '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/dsh-app-boot', '@deepseek-ai/schemastery'])
+const peerImports = new Set(['react', 'react/jsx-runtime', '@deepseek-ai/dsh-home-paths', '@deepseek-ai/dsh-typert-protocol',
+  '@deepseek-ai/dsh-app-boot', '@deepseek-ai/dsh-atomic-write', '@deepseek-ai/schemastery'])
 for (const { metafile } of results) {
   for (const output of Object.values(metafile!.outputs)) {
     for (const edge of output.imports) {

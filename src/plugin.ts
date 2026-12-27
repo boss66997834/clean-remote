@@ -36,9 +36,10 @@ export type RelayTest =
 export interface CheckProgress { readonly stage: 'http' | 'socket'; readonly deadline: number }
 type LocalDevices = Pick<RemoteAccessStatus, 'hostId' | 'devices'>
 export type PanelStatus = { readonly check?: CheckProgress } & (
-  | ({ readonly state: 'off' | 'failed' } & Partial<LocalDevices>)
-  | ({ readonly state: 'paused'; readonly pendingRemoval?: string } & LocalDevices)
-  | ({ readonly state: 'on' } & RemoteAccessStatus))
+  | ({ readonly state: 'off' | 'failed'; readonly reason?: 'storage' } & Partial<LocalDevices>)
+  | ({ readonly state: 'paused'; readonly reason: 'busy' | 'review' | 'changed' | 'removal'
+       readonly pendingRemoval?: string; readonly reviewToken?: string } & LocalDevices)
+  | ({ readonly state: 'on'; readonly restored?: boolean } & RemoteAccessStatus))
 
 const Config = z.object({
   enabled: z.boolean().default(false).volatile(),
@@ -75,6 +76,8 @@ export default class CleanRemoteDevices extends TypertRemoteService {
   private readonly restartLater: () => void
   private disposed = false
   private failed = false
+  private storageFailed = false
+  private restored = false
   private store?: { relay: string; value: HostStore }
   // Keep an unresolved request even if storage was unable to write the first
   // offline marker and the owner temporarily selected a different address.
@@ -129,18 +132,22 @@ export default class CleanRemoteDevices extends TypertRemoteService {
   async status(): Promise<PanelStatus> {
     await this.settled
     const progress = this.check ? { check: this.check } : {}
-    if (this.access) return { state: 'on', ...this.access.status(), ...progress }
+    if (this.access) return { state: 'on', ...this.access.status(), ...progress, ...this.restored && { restored: true } }
     const store = this.store?.value
     const local = store && { hostId: store.identity.hostId, devices: store.devices.map(({ key, name, pairedAt, lastSeen }) =>
       ({ key, name, pairedAt, lastSeen, connections: 0 })) }
-    if (local && store?.recovery) return { state: 'paused', ...local, pendingRemoval: store.recovery.key }
-    return { state: this.failed ? 'failed' : 'off', ...local, ...progress }
+    if (local && store?.recovery) {
+      const { key, run } = store.recovery
+      const reason = store.occupied ? 'busy' : key ? 'removal' : run ? 'changed' : 'review'
+      return { state: 'paused', ...local, reason, pendingRemoval: key, reviewToken: store.reviewToken }
+    }
+    return { state: this.failed ? 'failed' : 'off', ...local, ...progress, ...this.storageFailed && { reason: 'storage' as const } }
   }
 
   @Remote
   async retry(): Promise<PanelStatus> {
     await this.settled
-    if (this.store?.value.recovery) return this.status()
+    if (this.store?.value.recovery && !this.store.value.occupied) return this.status()
     // Existing peer sockets remain usable while the control connection retries.
     if (this.access) this.access.retryRegistration()
     else this.restartLater()
@@ -161,7 +168,7 @@ export default class CleanRemoteDevices extends TypertRemoteService {
 
   private async testRelay(signal: AbortSignal): Promise<RelayTest> {
     await this.settled
-    if (signal.aborted || this.disposed || this.store?.value.recovery) return { state: 'unconfigured' }
+    if (signal.aborted || this.disposed || this.storageFailed || this.store?.value.recovery) return { state: 'unconfigured' }
     const route = await this.route()
     if (!route) return { state: 'unconfigured' }
     const timeoutMs = this.timing().relayTimeoutSec * 1000
@@ -179,13 +186,9 @@ export default class CleanRemoteDevices extends TypertRemoteService {
     if (signal.aborted || this.disposed) return { state: 'reached', link: { state: 'stopped' } }
     // A second registration would displace the running Host. Prefer its live result.
     if (this.access) return { state: 'reached', link: this.access.status().link }
-    const store = await this.order(async () => {
-      if (signal.aborted || this.disposed || this.store?.value.recovery || relayBase(this.config.relay.get()) !== route.relay) return
-      return this.openStore(route.relay)
-    })
-    if (!store || signal.aborted || store.recovery) return { state: 'reached', link: { state: 'stopped' } }
+    if (this.store?.value.recovery || relayBase(this.config.relay.get()) !== route.relay) return { state: 'reached', link: { state: 'stopped' } }
     this.check = { stage: 'socket', deadline: Date.now() + timeoutMs }
-    return { state: 'reached', link: await probe({ ...route, identity: store.identity }, signal, timeoutMs) }
+    return { state: 'reached', link: await probe(route, signal, timeoutMs) }
   }
 
   @Remote
@@ -213,7 +216,7 @@ export default class CleanRemoteDevices extends TypertRemoteService {
     this.probeController?.abort()
     await this.order(async () => {
       const store = this.localStore(hostId)
-      if (store.recovery?.key || !store.device(key)) throw new Error('Refresh paired devices')
+      if (store.occupied || store.recovery?.key || !store.device(key)) throw new Error('Refresh paired devices')
       try {
         if (this.access) await this.access.revoke(key)
         else await store.remove(key)
@@ -241,7 +244,22 @@ export default class CleanRemoteDevices extends TypertRemoteService {
     return this.status()
   }
 
-  // Serialize configuration transitions, probes opening a store, and removals.
+  /** An explicit local review can resume an already enabled Host. Saving a
+   * failed revocation is a separate, offline-only operation. */
+  @Remote
+  async resume(hostId: string, reviewToken: string): Promise<PanelStatus> {
+    await this.order(async () => {
+      const store = this.localStore(hostId)
+      if (this.disposed || !this.config.enabled.get() || this.access || !reviewToken || store.reviewToken !== reviewToken) {
+        throw new Error('Refresh paired devices before resuming')
+      }
+      await store.recover()
+    })
+    this.restartLater()
+    return this.status()
+  }
+
+  // Serialize configuration transitions, reviews and removals.
   // A failed operation must not poison later shutdown or recovery work.
   private order<T>(task: () => Promise<T>): Promise<T> {
     const result = this.settled.then(task)
@@ -280,11 +298,16 @@ export default class CleanRemoteDevices extends TypertRemoteService {
     this.access?.stop()
     this.access = undefined
     this.active = undefined
-    await this.store?.value.disarm()
+    if (await this.store?.value.disarm() === 'reload') this.store = undefined
     this.failed = false
+    this.restored = false
+    this.storageFailed = false
     if (this.disposed) return
+    let readingStore = true
     try {
       const relay = relayBase(this.config.relay.get())
+      // A busy snapshot is never ours. Re-read after its owner may have stopped.
+      if (this.store?.value.occupied) this.store = undefined
       if (this.store && this.store.relay !== relay) {
         if (this.store.value.recovery) this.suspended.set(this.store.relay, this.store.value)
         this.store = undefined
@@ -296,11 +319,14 @@ export default class CleanRemoteDevices extends TypertRemoteService {
         this.suspended.delete(relay)
       }
       if (this.disposed || !this.config.enabled.get() || this.store?.value.recovery) return
+      readingStore = false
       const route = await this.route()
       if (!route || route.relay !== relay || this.disposed) return
+      readingStore = true
       const store = await this.openStore(route.relay)
       if (store.recovery || this.disposed) return
-      await store.arm()
+      this.restored = await store.arm()
+      readingStore = false
       if (this.disposed || !this.config.enabled.get() || relayBase(this.config.relay.get()) !== relay) {
         await store.disarm()
         return
@@ -318,6 +344,8 @@ export default class CleanRemoteDevices extends TypertRemoteService {
       this.access?.stop()
       this.access = undefined
       await this.store?.value.disarm()
+      this.storageFailed = readingStore
+      if (readingStore && !this.store?.value.recovery) this.store = undefined
       this.logger.warn('Remote access could not start. Check the relay configuration and local identity storage.')
       this.failed = true
     }

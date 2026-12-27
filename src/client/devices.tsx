@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { encode } from 'uqr'
 import type { PanelStatus } from '../plugin.ts'
 import { hostPath } from '../web/bridge.ts'
+import { pauseAction } from './drafts.ts'
 import type { Result, Service, Translate } from './index.tsx'
 import type { Key } from './locale.ts'
 
@@ -13,7 +14,7 @@ interface Props {
   service: Service
   confirmEnable?: () => void
   cancelEnable(): void
-  act(action: () => Result, success?: Key): void
+  act(action: () => Result, success?: Key, failure?: Key): void
   busy: boolean
   t: Translate
 }
@@ -97,8 +98,11 @@ export function Devices({ status, relay, enabled, service, act, busy, t, confirm
   // This URL is only a locator. It contains no invitation, key or query string.
   const reconnect = running?.devices.length && relay ? relay + hostPath(running.hostId) : undefined
   const paused = status?.state === 'paused'
+  const action = paused ? pauseAction(status, enabled) : undefined
+  if (action?.kind === 'recheck') return null
   const pendingRemoval = paused ? status.pendingRemoval : undefined
-  const confirming = !pendingRemoval && status?.devices?.some(device => device.key === revoking)
+  const removal = paused && (status.reason === 'removal' || !!pendingRemoval)
+  const confirming = !removal && status?.devices?.some(device => device.key === revoking)
   return (
     <>
       {enabled && !paused && <section aria-label={t('pairing')}>
@@ -138,9 +142,10 @@ export function Devices({ status, relay, enabled, service, act, busy, t, confirm
       {hostId && status?.devices && (paused || status.devices.length > 0) && <section aria-label={t('devices')}>
         <h3>{t('devices')}</h3>
         <div className="card">
-          {paused ? <p role="alert">{t(pendingRemoval ? 'removeFailed' : 'reviewDevices')}</p>
+          {action ? <p role="alert">{action.kind === 'turnOffFirst' && <>{t('turnOffFirst')} </>}
+            {t(removal ? 'removalHint' : 'reviewDevices')}{!enabled && <> {t('keepOff')}</>}</p>
             : !running && <p>{t('offlineDevices')}</p>}
-          {!pendingRemoval && !status.devices.length && <p>{t('noDevices')}</p>}
+          {!removal && !status.devices.length && <p>{t('noDevices')}</p>}
           {status.devices.map(device => (
             <div key={device.key} className="row">
               <div className="grow">
@@ -151,7 +156,7 @@ export function Devices({ status, relay, enabled, service, act, busy, t, confirm
                 {pendingRemoval === device.key && <p role="status">{t('removalPending')}</p>}
                 {confirming && revoking === device.key && <p role="status">{t('revokeHint')}</p>}
               </div>
-              {!pendingRemoval && (revoking === device.key ? <div className="actions">
+              {!removal && (revoking === device.key ? <div className="actions">
                 <button type="button" disabled={busy} onClick={() => setRevoking(undefined)}>{t('cancel')}</button>
                 <button type="button" className="danger" disabled={busy}
                   aria-label={`${t('confirmRevoke')} · ${device.name || t('unnamed')} · ${time(device.pairedAt, t)}`} onClick={() => {
@@ -163,9 +168,12 @@ export function Devices({ status, relay, enabled, service, act, busy, t, confirm
                 onClick={() => setRevoking(device.key)}>{t('revoke')}</button>)}
             </div>
           ))}
-          {paused && !enabled && <div className="actions">
+          {action && action.kind !== 'turnOffFirst' && <div className="actions">
             <button type="button" className="primary" disabled={busy || confirming}
-              onClick={() => act(() => service.recover(hostId), 'recovered')}>{t(pendingRemoval ? 'retryRemoval' : 'confirmReview')}</button>
+              onClick={() => action.kind === 'confirmResume'
+                ? act(() => service.resume(hostId, action.reviewToken), undefined, 'resumeFailed')
+                : action.kind === 'retryRemoval' ? act(() => service.recover(hostId), 'revoked', 'retryRemovalFailed')
+                : act(() => service.recover(hostId), 'recovered', 'recoveryFailed')}>{t(action.kind)}</button>
           </div>}
           {confirmEnable && <div className="actions">
             <button type="button" onClick={cancelEnable}>{t('cancel')}</button>
