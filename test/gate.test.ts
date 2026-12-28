@@ -126,3 +126,49 @@ test('only the host shell and client assets are served, always with the paired P
   assert.equal((await gate.fetch(new Request(origin + '/api/credentials/set'), signal)).status, 403)
   assert.equal(seen.length, 4)
 })
+
+test('the remote shell carries touch scrolling rules without replacing search, rows or scripts', async () => {
+  const { dsh, gate, signal } = fixture()
+  const html = '<!doctype html><html><head><meta charset="utf-8"><script>window.__DSH_REMOTE_ACCESS__={}</script></head><body>会话</body></html>'
+  dsh.webServer.readResource = async (request, source) => {
+    assert.equal(source, peer)
+    assert.equal(request.headers.has('cookie'), false)
+    return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', etag: 'old', 'last-modified': 'old' } })
+  }
+  for (const path of ['/', '/?lang=zh', '/index.html']) {
+    const response = await gate.fetch(new Request(origin + path, { headers: { cookie: 'fixture' } }), signal)
+    const page = await response.text()
+    const style = page.match(/<style data-clean-remote-sidebar>([^<]+)<\/style>/)
+    assert.ok(style && page.includes(style[0] + '</head>'))
+    assert.equal(page.replace(style[0], ''), html)
+    assert.match(style[1]!, /@media \(pointer: coarse\)/)
+    assert.match(style[1]!, /\[data-sidebar-scrollport\].*\[data-sidebar-list-area\]\s*\{\s*overflow-y: auto;/)
+    assert.match(style[1]!, /:has\(> \[data-sidebar-workspace-header\] \+ \[data-sidebar-list-area\]\)\s*\{\s*max-height: none;/)
+    assert.doesNotMatch(style[1]!, /(?:^|[;{])\s*height:|touch-action:\s*none|!important|url\(/)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.equal(response.headers.has('etag') || response.headers.has('last-modified'), false)
+  }
+})
+
+test('sidebar compatibility leaves other resources, errors and encoded bodies untouched', async () => {
+  const { dsh, gate, signal } = fixture()
+  const shell = '<head></head><script>window.__DSH_REMOTE_ACCESS__={}</script>'
+  for (const [path, method, type, status, encoding, content] of [
+    ['/assets/app.html', 'GET', 'text/html', 200, '', shell],
+    ['/plugins/app', 'GET', 'text/html', 200, '', shell],
+    ['/', 'HEAD', 'text/html', 200, '', null],
+    ['/', 'GET', 'text/html', 404, '', shell],
+    ['/', 'GET', 'text/plain', 200, '', shell],
+    ['/', 'GET', 'text/html', 200, 'br', shell],
+    ['/', 'GET', 'text/html', 200, '', '<head></head><body>Other page</body>'],
+    ['/', 'GET', 'text/html', 200, '', '__DSH_REMOTE_ACCESS__'],
+  ] as const) {
+    dsh.webServer.readResource = async () => new Response(content, {
+      status, headers: { 'content-type': type, etag: 'original', ...(encoding && { 'content-encoding': encoding }) },
+    })
+    const response = await gate.fetch(new Request(origin + path, { method }), signal)
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('etag'), 'original')
+    assert.equal(await response.text(), content ?? '')
+  }
+})

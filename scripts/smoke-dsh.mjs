@@ -123,10 +123,14 @@ try {
   ctx.typert.register(dsh('@deepseek-ai/dsh-api-remote-access/typert').TYPERT)
   const sampleId = 'synthetic-session'
   const header = { id: sampleId, createdAt: 1, cwd: home }
+  // Keep the session whose history we open at the very end of a long list.
+  const records = Array.from({ length: 100 }, (_, i) => ({
+    header: i === 0 ? header : { ...header, id: `${sampleId}-${i}`, createdAt: i + 1 },
+  }))
   ctx.provide('sessions', { get: () => undefined })
   ctx.provide('agents', { get: () => undefined })
   ctx.provide('sessionQuery', {
-    listSessions: async () => [{ header }],
+    listSessions: async () => records,
     observeSession: async id => {
       assert.equal(id, sampleId)
       return { header, cursor: 0, inheritedEventCount: 0, events: [{ type: 'turn/start', seq: 0 }], [Symbol.dispose]() {} }
@@ -224,6 +228,9 @@ try {
   assert.equal(page.status, 200)
   const shell = gunzipSync(await page.arrayBuffer()).toString()
   assert.ok(shell.includes('__DSH_REMOTE_ACCESS__'), 'missing DSH page peer')
+  assert.equal(shell.split('<style data-clean-remote-sidebar>').length, 2, 'expected a single touch sidebar style')
+  assert.match(shell, /<style data-clean-remote-sidebar>[^<]*\[data-sidebar-list-area\][^<]*<\/style><\/head>/)
+  console.log('PASS remote DSH document includes touch sidebar styles after encrypted gzip transfer')
   const asset = shell.match(/(?:src|href)="(?:\.\/|\/)?(assets\/[^"?]+\.js)"/)
   assert.ok(asset, 'no browser asset')
   const response = await client.fetch({ method: 'GET', url: '/' + asset[1] })
@@ -243,13 +250,15 @@ try {
   console.log('PASS encrypted DSH resource load + real ModelController; mutations and device administration denied')
   const sessions = await invoke('session/list', { _request: {} })
   assert.equal(sessions.ok, true, sessions.error?.code)
-  assert.deepEqual(sessions.value.items.map(row => row.sessionId), [sampleId])
+  assert.deepEqual(sessions.value.items.map(row => row.sessionId), records.map(row => row.header.id).reverse())
+  assert.equal(sessions.value.items.at(-1).sessionId, sampleId)
   const historyArgs = { request: { address: { kind: 'session', sessionId: sampleId } } }
   const history = await invoke('session/events', historyArgs)
   assert.equal(history.ok, true, history.error?.code)
   assert.equal(history.value.cursor, 0)
   assert.equal(history.value.hasMore, false)
   assert.deepEqual(history.value.records.map(record => record.event.seq), [0])
+  console.log('PASS session/list: all 100 synthetic sessions in order, last session history retrieved')
   assert.deepEqual(await invoke('session/page', historyArgs), history)
   console.log('PASS session/events: encrypted history read with cursor; legacy client obtains the same page')
   const events = new AbortController()

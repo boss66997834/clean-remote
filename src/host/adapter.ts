@@ -33,6 +33,31 @@ const ROOT_FILES = new Set([
 ])
 const PUBLIC_HEADERS = ['content-type', 'content-encoding', 'etag', 'last-modified']
 
+// DSH hands scrolling from the navigation to a capped list. Its wheel handler
+// can do this mid-gesture, but a finger can stay latched to the first scroller.
+// Let ordinary rows size the outer scrollport. Search still has an explicit
+// height and needs its own scrolling list for loading the next page.
+const TOUCH_SIDEBAR = Buffer.from(`<style data-clean-remote-sidebar>
+@media (pointer: coarse), (hover: none) {
+  html [data-sidebar-scrollport] [data-sidebar-workspace-header] + [data-sidebar-list-area] {
+    overflow-y: auto;
+  }
+  html [data-sidebar-scrollport] :has(> [data-sidebar-workspace-header] + [data-sidebar-list-area]) {
+    max-height: none;
+  }
+}
+</style>`)
+
+/** Only the paired device's copy of the DSH document, before tunnel compression. */
+async function remoteDocument(resource: Response, headers: Headers): Promise<Response> {
+  const page = Buffer.from(await resource.arrayBuffer())
+  const at = page.indexOf('</head>')
+  if (at < 0 || !page.includes('__DSH_REMOTE_ACCESS__') || page.includes(TOUCH_SIDEBAR)) return new Response(page, { headers })
+  headers.delete('etag')
+  headers.delete('last-modified')
+  return new Response(Buffer.concat([page.subarray(0, at), TOUCH_SIDEBAR, page.subarray(at)]), { headers })
+}
+
 export function createHostAdapter(dsh: DshServices): HostAdapter {
   // A newer Host can pass the version floor but lack the scoped transport.
   // Stop before relay registration; never fall back to the local browser Peer.
@@ -60,6 +85,10 @@ export function createHostAdapter(dsh: DshServices): HostAdapter {
       for (const key of PUBLIC_HEADERS) {
         const value = resource.headers.get(key)
         if (value !== null) headers.set(key, value)
+      }
+      if ((pathname === '/' || pathname === '/index.html') && request.method === 'GET' && resource.status === 200
+        && resource.body && !headers.has('content-encoding') && /^text\/html(?:\s*;|$)/i.test(headers.get('content-type') ?? '')) {
+        return remoteDocument(resource, headers)
       }
       if (pathname.startsWith('/assets/') && resource.headers.get('cache-control')?.includes('immutable')) {
         headers.set('cache-control', 'public, max-age=31536000, immutable')

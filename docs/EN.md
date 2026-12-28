@@ -5,9 +5,9 @@
 Continue a DeepSeek Harness (DSH) session from your phone’s browser. Check progress, send tasks and respond to approvals. Your computer connects to your own relay, so you can keep the desktop DSH port private. No mobile app is required.
 
 <!-- download:start -->
-**[Download v0.1.5](../../../releases/tag/v0.1.5)** · Windows DSH ≥ `0.3.0-rc.2` · [中文](../README.md)
+**[Download v0.1.6](../../../releases/tag/v0.1.6)** · Windows DSH ≥ `0.3.0-rc.2` · [中文](../README.md)
 
-Choose `clean-remote-0.1.5.tgz` and [verify the signatures](ARTIFACTS.md) before installing. The package includes the desktop plugin, relay and mobile web client.
+Choose `clean-remote-0.1.6.tgz` and [verify the signatures](ARTIFACTS.md) before installing. The package includes the desktop plugin, relay and mobile web client.
 <!-- download:end -->
 
 ## First connection
@@ -18,7 +18,7 @@ Choose `clean-remote-0.1.5.tgz` and [verify the signatures](ARTIFACTS.md) before
 
 **After a disconnect:** The computer reconnects automatically. When DSH restarts, previously enabled access resumes if the previous process exited and device approvals match. If prompted, review devices once on the computer. If your phone paused retries, retry rather than pairing again.
 
-**Updates:** The plugin queries GitHub only when you check for updates or request relay links in the setup assistant. Nothing installs automatically. If DSH skipped your old plugin, use **Plugins → Add plugin** to install the package above without uninstalling. Upgrades from 0.1.2 through 0.1.4 keep your settings and pairings and need no [relay update](SELF-HOST.md).
+**Updates:** The plugin queries GitHub only when you check for updates or request relay links in the setup assistant. Nothing installs automatically. If DSH skipped your old plugin, use **Plugins → Add plugin** to install the package above without uninstalling. Upgrades from 0.1.2 through 0.1.5 keep your settings and pairings and need no [relay update](SELF-HOST.md). Save any drafts and refresh your phone’s browser to pick up the sidebar scrolling fix.
 
 ## Safety
 
